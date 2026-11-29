@@ -1,1 +1,1 @@
-{"schemaVersion":2,"job":"nav","executionDay":"2026-11-29","executed":true,"attemptsToday":3,"adapter":"eastmoney-daily-nav-v2","retryNeeded":true,"runId":"46210809616","at":"2026-11-29T01:25:16.564Z","sourceCoverageStatus":"incomplete","sourceCoverageComplete":false}
+{"schemaVersion":2,"job":"nav","executionDay":"2026-11-29","executed":true,"attemptsToday":4,"adapter":"eastmoney-daily-nav-v2","retryNeeded":true,"runId":"46221568191","at":"2026-11-29T03:45:57.376Z","sourceCoverageStatus":"incomplete","sourceCoverageComplete":false}
