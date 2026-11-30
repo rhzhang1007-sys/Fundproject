@@ -1,1 +1,1 @@
-{"asOf":"2026-11-29","seconds":2.611,"checks":[{"kind":"calendar","status":"updated","to":"2026-11-27"},{"kind":"hs300","status":"updated","to":"2026-11-27"},{"kind":"csi930997","status":"updated","to":"2026-11-27"}],"status":"success"}
+{"asOf":"2026-11-30","seconds":2.512,"checks":[{"kind":"calendar","status":"updated","to":"2026-11-30"},{"kind":"hs300","status":"updated","to":"2026-11-30"},{"kind":"csi930997","status":"updated","to":"2026-11-30"}],"status":"success"}
