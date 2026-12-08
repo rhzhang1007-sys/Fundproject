@@ -9,13 +9,13 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: WEB_LLM_API_URL
-        value: https://api.zhizengzeng.com/v1/chat/completions
+        value: https://api.zzz-api.top/v1/chat/completions
       - key: WEB_LLM_API_KEY
         sync: false
       - key: WEB_LLM_MODEL
         value: glm-5.3-flash
       - key: WEB_LLM_FALLBACK_URL
-        value: https://api.zzz-api.top/v1/chat/completions
+        value: https://api.zhizengzeng.com/v1/chat/completions
       - key: WEB_LLM_DAILY_BUDGET
         value: '5'
       - key: WEB_LLM_ORIGIN

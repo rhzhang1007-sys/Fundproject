@@ -18,7 +18,7 @@ import re
 import sys
 import time
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -295,9 +295,12 @@ def main():
     counts = Counter(r['date'] for r in records.values())
     no_nav = sum(1 for r in records.values() if r['nav'] is None)
     dup = duplicates
-    status = 'incomplete' if reused else 'ok'
+    fresh_floor = min(args.expect_min, 24000)
+    status = 'incomplete' if (source_errors or fresh_count < fresh_floor) else 'ok'
     warnings = list(source_errors)
     if reused:warnings.append(f'沿用 {reused} 条先前观察，保留各自日期与采集时间')
+    if fresh_count < fresh_floor:
+        warnings.append(f'当日新采条数 {fresh_count} 低于预期下限 {fresh_floor}（仍保存，供核对）')
     if len(records) < args.expect_min:
         status = 'incomplete'
         warnings.append(f'条数 {len(records)} 低于预期下限 {args.expect_min}（仍保存，供核对）')
@@ -331,6 +334,11 @@ def main():
     daily = args.out / 'daily' / f'{today}.json'
     write_atomic(daily, payload)
     write_atomic(args.out / 'latest.json', {**payload, 'dailyFile': str(daily.relative_to(args.out))})
+    cutoff = (date.fromisoformat(today) - timedelta(days=30)).isoformat()
+    for old_file in (args.out / 'daily').glob('????-??-??.json'):
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', old_file.stem) and old_file.stem < cutoff:
+            try: old_file.unlink()
+            except OSError: pass
 
     size_mb = daily.stat().st_size / 1024 / 1024
     print(f'完成：{len(records)} 只，{pages} 页，{size_mb:.2f}MB，状态 {status}')

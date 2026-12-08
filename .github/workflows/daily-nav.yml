@@ -62,7 +62,15 @@ jobs:
           await appendFile(process.env.GITHUB_OUTPUT,'rebuilt='+rebuild+'\n');
           JS
       - name: Refresh all-type comparison from accepted NAVs
-        run: node prototype/build-peer-comparison.mjs
+        run: |
+          node --input-type=module - <<'JS'
+          import {readFile} from 'node:fs/promises';
+          import {buildPeerComparison} from './prototype/build-peer-comparison.mjs';
+          const base='prototype/dist/data/';
+          const v14=JSON.parse(await readFile(base+'v14/manifest.json'));
+          let v24;try{v24=JSON.parse(await readFile(base+'v24/manifest.json'));}catch{}
+          if(v24?.sourceVersion!==v14.version)console.log(JSON.stringify(await buildPeerComparison()));
+          JS
       - name: Validate matching research data before committing
         run: node --test prototype/tests/v16-research.test.mjs
       - name: Commit validated daily observations and factors
@@ -70,12 +78,12 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add prototype/dist/data/v12/nav prototype/dist/data/v12/factors prototype/dist/data/v12/factor-status.json prototype/dist/data/v12/nav-sync-status.json prototype/dist/data/v12/market-sync-status.json prototype/dist/data/v11/observations prototype/dist/data/v11/market.json
+          git add -A -- prototype/dist/data/v12/nav
+          git add prototype/dist/data/v12/factors prototype/dist/data/v12/factor-status.json prototype/dist/data/v12/nav-sync-status.json prototype/dist/data/v12/market-sync-status.json prototype/dist/data/v11/observations prototype/dist/data/v11/market.json
           git add prototype/dist/data/v14 prototype/dist/data/v16 prototype/dist/data/v24
           if git diff --cached --quiet; then exit 0; fi
           git commit -m 'Update daily NAV observations and eligible factors'
-          git -c rebase.autoStash=true pull --rebase
-          git push
+          python prototype/scripts/git_publish_retry.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

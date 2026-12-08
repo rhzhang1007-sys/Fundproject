@@ -32,31 +32,33 @@ function validateInput(body){
  for(const m of body.materials){if(!m||typeof m.id!=='string'||!m.id||ids.has(m.id)||typeof m.text!=='string'||m.text.length>30000||Object.keys(m).some(k=>!['id','text','url','date','locator'].includes(k)))throw Error('材料格式无效');ids.add(m.id);total+=Buffer.byteLength(m.text);}
  if(total>120000||(!body.materials.length&&body.task!=='verify'))throw Error('请选择适量资料');return body;
 }
-export function createHandler({root=path.join(HERE,'dist'),config,upstream=fetch,date=today,forumService}={}){
- let queue=Promise.resolve();const clients=new Map();
+export function createHandler({root=path.join(HERE,'dist'),config,upstream=fetch,date=today,forumService,maxConcurrent=4}={}){
+ let ledgerLock=Promise.resolve(),activeAI=0;const waiters=[],clients=new Map();
+ const withLedger=fn=>{const p=ledgerLock.then(fn,fn);ledgerLock=p.catch(()=>{});return p;};
+ const runBounded=async fn=>{if(activeAI>=maxConcurrent)await new Promise(resolve=>waiters.push(resolve));activeAI++;try{return await fn();}finally{activeAI--;if(waiters.length)waiters.shift()();}};
  const mirror=config.livePublicData?createPublicMirror(HERE):null;
  const forum=forumService||createForumService(HERE,{stateStore:config.stateStore,mirror});
  const news=createNewsService({root:HERE,mirror});
  const transport=/^https:\/\//.test(config.url)?createModelTransport({url:config.url,backups:config.backups||[],fetcher:upstream}):upstream;
  const available=()=>Boolean(config.key&&config.model&&/^https:\/\//.test(config.url)&&config.input>0&&config.output>0&&config.budget>0&&(!config.priceReviewAfter||date()<=config.priceReviewAfter));
  async function generate(body,deadline=Date.now()+90000){
-  let ledger,reservation;
-  if(config.stateStore){const saved=await config.stateStore.read('ai:'+date());ledger=saved?.value;if(ledger&&ledger.date!==date())throw Error('用量记录无法读取');}
-  else try{ledger=JSON.parse(await readFile(config.ledger,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('用量记录无法读取');}
-  if(!ledger||ledger.date!==date())ledger={date:date(),calls:0,costCNY:0,reservedCNY:0};
-  if(!Number.isFinite(ledger.costCNY)||ledger.costCNY<0||!Number.isFinite(ledger.reservedCNY)||ledger.reservedCNY<0)throw Error('用量记录无法读取');
-  const persist=async()=>{await mkdir(path.dirname(config.ledger),{recursive:true});const tmp=config.ledger+'.tmp';await writeFile(tmp,JSON.stringify(ledger));await rename(tmp,config.ledger);};
+  const persist=async ledger=>{await mkdir(path.dirname(config.ledger),{recursive:true});const tmp=config.ledger+'.tmp';await writeFile(tmp,JSON.stringify(ledger));await rename(tmp,config.ledger);};
+  const readLedger=async()=>{let ledger;if(config.stateStore){const saved=await config.stateStore.read('ai:'+date());ledger=saved?.value;if(ledger&&ledger.date!==date())throw Error('用量记录无法读取');}else try{ledger=JSON.parse(await readFile(config.ledger,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('用量记录无法读取');}if(!ledger||ledger.date!==date())ledger={date:date(),calls:0,costCNY:0,reservedCNY:0};if(!Number.isFinite(ledger.costCNY)||ledger.costCNY<0||!Number.isFinite(ledger.reservedCNY)||ledger.reservedCNY<0)throw Error('用量记录无法读取');return ledger;};
   const messages=[{role:'system',content:PROMPTS[body.task]},{role:'user',content:JSON.stringify({materials:body.materials,question:body.question||''})}];
   const cap=/^glm-5\.3/i.test(config.model)?8192:1600;const reserve=(Buffer.byteLength(JSON.stringify(messages))*config.input+cap*config.output)/1e6;
-  if(ledger.costCNY+ledger.reservedCNY+reserve>config.budget)throw Error('今日默认AI额度已用完，可使用自己的接口');
-  if(Date.now()>=deadline)throw Error('模型请求超时');
-  if(config.stateStore){reservation=await config.stateStore.reserveBudget(date(),reserve,config.budget);ledger=reservation.ledger;}else{ledger.calls++;ledger.reservedCNY+=reserve;}await persist();
-  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),deadline-Date.now());
+  const {reservation}=await withLedger(async()=>{
+   let ledger=await readLedger();
+   if(ledger.costCNY+ledger.reservedCNY+reserve>config.budget)throw Error('今日默认AI额度已用完，可使用自己的接口');
+   if(Date.now()>=deadline)throw Error('模型请求超时');
+   let resv;if(config.stateStore){resv=await config.stateStore.reserveBudget(date(),reserve,config.budget);ledger=resv.ledger;}else{ledger.calls++;ledger.reservedCNY+=reserve;}await persist(ledger);
+   return {reservation:resv};
+  });
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),Math.max(1,deadline-Date.now()));
   try{
-   let response;try{response=await transport(config.url,{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({model:config.model,messages,...(/^glm-5\.3/i.test(config.model)?{thinking:{type:'enabled'},reasoning_effort:'low'}:{}),temperature:/^glm-5\.3/i.test(config.model)?1:.1,max_tokens:cap})});}catch(e){if(e.requestNotSent){if(config.stateStore){try{ledger=await config.stateStore.settleBudget(reservation.id,{refund:true});}catch{console.error('AI reservation retained for later reconciliation');}}else ledger.reservedCNY=Math.max(0,ledger.reservedCNY-reserve);await persist();}if(e.name==='AbortError')throw e;const code=String(e.cause?.code||e.code||'NETWORK_ERROR');console.error(JSON.stringify({stage:'model-transport',code:/^[A-Z0-9_]{1,60}$/.test(code)?code:'NETWORK_ERROR'}));throw Error('模型连接失败，请稍后重试');}
+   let response;try{response=await transport(config.url,{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:JSON.stringify({model:config.model,messages,...(/^glm-5\.3/i.test(config.model)?{thinking:{type:'enabled'},reasoning_effort:'low'}:{}),temperature:/^glm-5\.3/i.test(config.model)?1:.1,max_tokens:cap})});}catch(e){if(e.requestNotSent){await withLedger(async()=>{let ledger;if(config.stateStore){try{ledger=await config.stateStore.settleBudget(reservation.id,{refund:true});}catch{console.error('AI reservation retained for later reconciliation');}}else{ledger=await readLedger();ledger.reservedCNY=Math.max(0,ledger.reservedCNY-reserve);}if(ledger)await persist(ledger);});}if(e.name==='AbortError')throw e;const code=String(e.cause?.code||e.code||'NETWORK_ERROR');console.error(JSON.stringify({stage:'model-transport',code:/^[A-Z0-9_]{1,60}$/.test(code)?code:'NETWORK_ERROR'}));throw Error('模型连接失败，请稍后重试');}
    if(!response.ok)throw Error('模型服务暂时不可用');
    const raw=await response.text();if(Buffer.byteLength(raw)>1000000)throw Error('模型响应过长');const value=JSON.parse(raw);
-   if(value.usage&&Number.isSafeInteger(value.usage.prompt_tokens)&&value.usage.prompt_tokens>=0&&Number.isSafeInteger(value.usage.completion_tokens)&&value.usage.completion_tokens>=0){const actual=(value.usage.prompt_tokens*config.input+value.usage.completion_tokens*config.output)/1e6;if(config.stateStore){try{ledger=await config.stateStore.settleBudget(reservation.id,{actual});}catch{console.error('AI reservation retained for later reconciliation');}}else{ledger.reservedCNY=Math.max(0,ledger.reservedCNY-reserve);ledger.costCNY+=actual;}await persist();}
+   if(value.usage&&Number.isSafeInteger(value.usage.prompt_tokens)&&value.usage.prompt_tokens>=0&&Number.isSafeInteger(value.usage.completion_tokens)&&value.usage.completion_tokens>=0){const actual=(value.usage.prompt_tokens*config.input+value.usage.completion_tokens*config.output)/1e6;await withLedger(async()=>{let ledger;if(config.stateStore){try{ledger=await config.stateStore.settleBudget(reservation.id,{actual});}catch{console.error('AI reservation retained for later reconciliation');}}else{ledger=await readLedger();ledger.reservedCNY=Math.max(0,ledger.reservedCNY-reserve);ledger.costCNY+=actual;}if(ledger)await persist(ledger);});}
    const draft=value.choices?.[0]?.message?.content||value.output_text||'';
    const result=resolveAIResult(draft,body.task,body.materials,body.question||'');
    return {result,promptVersion:PROMPT_VERSION};
@@ -105,7 +107,7 @@ export function createHandler({root=path.join(HERE,'dist'),config,upstream=fetch
     if(!String(req.headers['content-type']||'').startsWith('application/json'))return json(res,415,{error:'请求格式无效'});
     const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>200000)return json(res,413,{error:'材料过长'});chunks.push(c);}
     let body;try{body=validateInput(JSON.parse(Buffer.concat(chunks).toString()));}catch(e){return json(res,400,{error:e.message});}
-    const result=queue.then(()=>generate(body));queue=result.catch(()=>{});
+    const result=runBounded(()=>generate(body));
     try{return json(res,200,await result);}catch(e){const allowed=['模型连接失败，请稍后重试','用量记录无法读取','今日默认AI额度已用完，可使用自己的接口','模型服务暂时不可用','模型响应过长'];return json(res,502,{error:allowed.includes(e.message)?e.message:e.name==='AbortError'?'请求超时，请稍后重试':'模型服务未返回可用内容，请稍后重试'});}
    }
    if(url.pathname.startsWith('/api/'))return json(res,404,{error:'接口不存在'});

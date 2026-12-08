@@ -49,3 +49,11 @@ test('successful model text is retained when usage settlement is temporarily una
  let saved;const stateStore={read:async()=>null,reserveBudget:async(day,amount)=>({id:'r',ledger:saved={date:day,calls:1,costCNY:0,reservedCNY:amount}}),settleBudget:async()=>{throw Error('unavailable');}};
  await fixture(async({base})=>{const r=await post(base);assert.equal(r.status,200);assert.equal((await r.json()).result.points[0].text,'报告增长5%');assert.ok(saved.reservedCNY>0);},{stateStore});
 });
+test('multiple users can invoke default AI concurrently within the concurrency cap without serial blocking',async()=>{
+ let active=0,maxActive=0;
+ await fixture(async({base})=>{
+  const results=await Promise.all([post(base),post(base),post(base)]);
+  assert.ok(results.every(r=>r.status===200));
+  assert.ok(maxActive>=2,'expected concurrent upstream model calls');
+ },{upstream:async()=>{active++;maxActive=Math.max(maxActive,active);await new Promise(r=>setTimeout(r,60));active--;return {ok:true,text:async()=>JSON.stringify({choices:[{message:{content:JSON.stringify({title:'摘要',points:[{text:'报告增长5%',sourceIds:['s1']}]})}}],usage:{prompt_tokens:20,completion_tokens:20}})};}});
+});

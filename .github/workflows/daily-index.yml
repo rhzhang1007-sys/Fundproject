@@ -48,5 +48,4 @@ jobs:
           git add prototype/dist/data/v14/runtime/index.json
           if git diff --cached --quiet; then exit 0; fi
           git commit -m 'Update resolved index price observations'
-          git -c rebase.autoStash=true pull --rebase
-          git push
+          python prototype/scripts/git_publish_retry.py
