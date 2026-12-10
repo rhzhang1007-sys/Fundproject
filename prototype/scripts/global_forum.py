@@ -100,7 +100,7 @@ def run(root=ROOT,config=None,fetch=None,as_of=None,deadline=None):
                     grouped=defaultdict(list)
                     for row in posts.values():grouped[row['date']].append(row)
                     forum['records']=[r for rows in grouped.values() for r in sorted(rows,key=lambda r:(r.get('publishedAt') or r['date'],r['id']),reverse=True)[:cap]]
-                    capped=sum(r['date']==scan['to'] for r in forum['records'])>=cap
+                    capped=sum(r['date']==scan['to'] for r in forum['records'])>=cap and (scan['from']==scan['to'] or scan['page']>6)
                     forum['listCoverage']=dict(status='pending-pages',start=scan['from'],end=scan['to'],nextPage=scan['page'],checkedAt=now)
                     if not raw or dates and dates[-1]<scan['from'] or capped:
                         task['throughDay']=scan['to'];task['coveredFrom']=min(task.get('coveredFrom',scan['from']),scan['from']);task.pop('retryAfter',None)
@@ -154,18 +154,22 @@ def run(root=ROOT,config=None,fetch=None,as_of=None,deadline=None):
         candidates.sort(key=lambda pair:(not any(r['date']==target for r in pair[1]),state['objects'][pair[0]['id']].get('lastDetailAt',''),pair[0]['id']))
         news_model_status={'status':'separate-news-job'}
         material_fetch=CurlPublicFetcher(config.get('requestIntervalSeconds',1),timeout=12,deadline=deadline,max_attempts=1) if live_fetch else fetch
+        detail_challenged=False
         for obj,rows in candidates[:int(settings.get('detailObjectsPerBatch',34595))]:
-            if time.monotonic()>deadline-35:break
+            if detail_challenged or time.monotonic()>deadline-35:break
             oid=obj['id'];forum=activity(obj)
             # Give each object a small turn; failed pages cannot starve all peers.
             rows.sort(key=lambda r:(r['date']!=target,-int(r['date'].replace('-','')),bool(r.get('content')),r.get('materialCheckedAt',''),r['id']))
             for row in rows[:int(settings.get('detailsPerVisit',3))]:
-                if time.monotonic()>deadline-35:break
+                if detail_challenged or time.monotonic()>deadline-35:break
                 before=(row.get('coverage') or {}).get('body')=='complete'
                 body_attempts+=int(not before)
                 hydrate(material_fetch,row,int(settings.get('commentPagesPerVisit',3)))
                 enriched+=int(not before and (row.get('coverage') or {}).get('body')=='complete')
-                if row.get('materialErrors'):errors.append(dict(objectId=oid,postId=row['id'],stage='material',reasons=row['materialErrors']))
+                if row.get('materialErrors'):
+                    errors.append(dict(objectId=oid,postId=row['id'],stage='material',reasons=row['materialErrors']))
+                    if 'source-challenge' in row['materialErrors']:
+                        detail_challenged=True
                 state['objects'][oid]['lastDetailAt']=datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(timespec='microseconds')
                 activity(obj);checkpoint()
             selected=[r for r in forum['records'] if r['date']==target]

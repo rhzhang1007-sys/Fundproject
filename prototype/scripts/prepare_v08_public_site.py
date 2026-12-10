@@ -41,15 +41,21 @@ def prepare(root, destination, *, profile='full', revision='', api_origin=None):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, target)
-    for name in ['data/analytics.json', 'data/v07/funds-l1.json', 'data/v07/events.json', 'data/v08/forum.json', 'data/v08/evidence.json', 'data/v08/reference.json', 'data/v09/industry.json', 'data/v09/security-identities.json', 'vendor/book-open.svg']:
+    for name in ['data/analytics.json', 'data/v07/funds-l1.json', 'data/v08/forum.json', 'data/v08/evidence.json', 'data/v08/reference.json', 'data/v09/industry.json', 'data/v09/security-identities.json', 'vendor/book-open.svg']:
         target = destination / name; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(source / name, target)
+    if profile == 'pages':
+        # Pages frontend reads sharded v12/news/* instead of monolithic v07/events.json (~54MB).
+        target = destination / 'data/v07/events.json'; target.parent.mkdir(parents=True, exist_ok=True); target.write_text('{"events":[]}')
+    else:
+        target = destination / 'data/v07/events.json'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(source / 'data/v07/events.json', target)
     for name in ['data/v08/llm-usage.json','data/v09/update-status.json','data/v09/market-daily.json']:
         extra=source/name
         if extra.exists():
             target=destination/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(extra,target)
     global_data=source/'data/v10'
     if global_data.exists():
-        for filename in ['objects.json','entity-aliases.json','foundation-manifest.json','coverage.json']:
+        v10_files=['objects.json','foundation-manifest.json','coverage.json'] + ([] if profile=='pages' else ['entity-aliases.json'])
+        for filename in v10_files:
             if (global_data/filename).exists():
                 target=destination/'data/v10'/filename;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(global_data/filename,target)
         for folder in ['foundation','activity','relationships']:
@@ -80,16 +86,68 @@ def prepare(root, destination, *, profile='full', revision='', api_origin=None):
         text=re.sub(r"export const DATA_REVISION=.*?;",'export const DATA_REVISION='+json.dumps(revision)+';',text)
         if api_origin is not None:text=re.sub(r"export const API_ORIGIN=.*?;",'export const API_ORIGIN='+json.dumps(api_origin.rstrip('/'))+';',text)
         cfg.write_text(text)
-        # Forum material grows every day. Keep analysis/holdings local and move
-        # only large, public forum JSON to the existing immutable fallback reader.
+        # Drop backend-only migration file and slim duplicated payload copies in Pages output
+        # (source files under prototype/dist/data are never modified).
+        seed_copy=destination/'data/v11/forum-seed.json'
+        if seed_copy.exists():seed_copy.unlink()
+        news_keep=('id','sourceRecordId','entityCode','entityName','entityCodes','entities','title','summary','date','publishedAt','url','source','kind','topics','contentCoverage','analysis')
+        for p in (destination/'data/v12/news').rglob('*.json') if (destination/'data/v12/news').exists() else []:
+            raw=json.loads(p.read_text())
+            if isinstance(raw.get('objects'),dict):
+                slim={'schemaVersion':raw.get('schemaVersion',1),'lastCheckedAt':raw.get('lastCheckedAt'),'objects':{oid:{'news':[{k:ev[k] for k in news_keep if k in ev and ev[k] not in (None,[],'')} for ev in v.get('news',[])]} for oid,v in raw['objects'].items()}}
+                p.write_text(json.dumps(slim,ensure_ascii=False,separators=(',',':')))
+        for p in (destination/'data/v11/resources/funds').glob('*.json') if (destination/'data/v11/resources/funds').exists() else []:
+            raw=json.loads(p.read_text())
+            if isinstance(raw.get('objects'),dict):
+                for oid,rows in raw['objects'].items():
+                    for r in rows:
+                        if isinstance(r.get('navObservation'),dict):r['navObservation']={'snapshot':r['navObservation'].get('snapshot')}
+                p.write_text(json.dumps(raw,ensure_ascii=False,separators=(',',':')))
+        for p in (destination/'data/v10/activity').rglob('*.json') if (destination/'data/v10/activity').exists() else []:
+            raw=json.loads(p.read_text())
+            if isinstance(raw.get('objects'),dict):
+                for oid,v in raw['objects'].items():
+                    if v.get('news'):v['news']=[]
+                p.write_text(json.dumps(raw,ensure_ascii=False,separators=(',',':')))
+        # Forum material grows every day. Keep analysis/holdings local and prioritize
+        # keeping initial funds + their holding stocks' posts inside Pages for direct access.
         files=[p for p in destination.rglob('*') if p.is_file()]
         size=sum(p.stat().st_size for p in files)
         initial_codes=set(re.findall(r"code:'([0-9]{6})'",initial))
+        initial_stocks=set()
+        for code in initial_codes:
+            rel_file=source/'data/v11/relationships'/f'{code[-2:]}.json'
+            if rel_file.exists():
+                fund_rel=json.loads(rel_file.read_text()).get('funds',{}).get(code,{})
+                for period in fund_rel.get('periods') or []:
+                    for h in period.get('holdings') or []:
+                        if h.get('code'):initial_stocks.add(h['code'])
+        initial_stock_shards={c[-2:] for c in initial_stocks}
+        def keep_tier(p):
+            rel=p.relative_to(destination).as_posix()
+            if rel.startswith('data/v12/posts/funds/') and p.stem in initial_codes:return 3
+            if rel.startswith('data/v12/posts/stocks/') and p.stem in initial_stocks:return 2
+            if rel.startswith('data/v10/activity/funds/') and p.stem in initial_shards:return 2
+            if rel.startswith('data/v10/activity/stocks/') and p.stem in initial_stock_shards:return 1
+            return 0
         movable=[p for folder in ['data/v10/activity','data/v12/posts'] for p in (destination/folder).rglob('*.json')]
-        movable.sort(key=lambda p:(p.parent.name=='funds' and p.stem in initial_codes,-p.stat().st_size,p.as_posix()))
+        movable.sort(key=lambda p:(keep_tier(p),-p.stat().st_size,p.as_posix()))
         for p in movable:
             if size<=PAGES_TARGET_BYTES:break
             size-=p.stat().st_size;p.unlink()
+        # Refresh Pages-only initial-streams snapshot from latest kept posts so discussion opens on fresh readable posts.
+        fresh_streams=[]
+        for folder,codes in [('funds',initial_codes),('stocks',initial_stocks)]:
+            for code in sorted(codes):
+                pf=destination/f'data/v12/posts/{folder}/{code}.json'
+                if not pf.exists():continue
+                for r in json.loads(pf.read_text()).get('records',[]):
+                    if r.get('content'):fresh_streams.append(r)
+        if fresh_streams:
+            fresh_streams.sort(key=lambda r:(r.get('date') or '',bool(r.get('comments')),r.get('publishedAt') or '',r.get('id') or ''),reverse=True)
+            ist=destination/'data/v17/initial-streams.json'
+            ist.parent.mkdir(parents=True,exist_ok=True)
+            ist.write_text(json.dumps({'schemaVersion':1,'records':fresh_streams[:80]},ensure_ascii=False,separators=(',',':')))
         files=[p for p in destination.rglob('*') if p.is_file()];size=sum(p.stat().st_size for p in files)
         omitted=[]
         for p in (source/'data').rglob('*.json'):

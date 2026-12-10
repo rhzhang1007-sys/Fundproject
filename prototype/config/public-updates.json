@@ -23,7 +23,7 @@
   "catchUpDays": 2,
   "maxFastNewsPages": 80,
   "maxFundAnnouncementPages": 100,
-  "maxCompanyAnnouncementPages": 60,
+  "maxCompanyAnnouncementPages": 90,
   "dailyDeadlineSeconds": 2400,
   "newsSources": {
     "fast-news": true,
@@ -64,7 +64,7 @@
     "pagesPerVisit": 3,
     "detailsPerVisit": 3,
     "detailObjectsPerBatch": 34595,
-    "collectionDays": 1,
+    "collectionDays": 5,
     "commentPagesPerVisit": 2,
     "repairBatchSeconds": 120,
     "repairObjectsPerBatch": 4,

@@ -1,5 +1,9 @@
 name: Publish portfolio website
 on:
+  schedule:
+    # 07:15 and 16:15 Asia/Shanghai so daily data dispatched via GITHUB_TOKEN also republishes Pages.
+    - cron: '15 23 * * *'
+    - cron: '15 8 * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ['Daily public data']
@@ -11,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gate:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == github.event.repository.default_branch)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.config.outputs.publish }}

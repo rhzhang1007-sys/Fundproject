@@ -47,4 +47,15 @@ class Recovery(unittest.TestCase):
    def fetch(url):seen.append(url);return '<script>var post_article={"post_content":"真正正文"};</script>'
    with patch.object(forum_object,'CurlPublicFetcher',return_value=fetch):d=forum_object.collect(root,'fund000001',day,known_only=True,post_ids=['12'])
    self.assertEqual(seen,[r['url']]);self.assertEqual(d['records'][0]['content'],'真正正文');self.assertEqual(d['records'][0]['coverage']['comments'],'complete')
+ def test_deleted_404_post_stops_repeating_every_batch(self):
+  from public_post_material import pending
+  row={'id':'99','date':'2026-12-08','url':'https://guba.eastmoney.com/news,688755,99.html','commentCount':2,'comments':[],'coverage':{}}
+  hydrate(lambda url:'<html><link href="//gbfek.dfcfw.com/error404.css"/><div class="error404_page"></div></html>',row)
+  self.assertEqual(row['coverage']['body'],'missing');self.assertEqual(row['coverage']['bodyUnavailable'],'deleted-404')
+  self.assertFalse(pending(row))
+ def test_verification_wall_marks_source_challenge_without_bypass(self):
+  row={'id':'100','date':'2026-12-09','url':'https://guba.eastmoney.com/news,sh515220,100.html','commentCount':0,'comments':[],'coverage':{}}
+  hydrate(lambda url:'<html><title>身份核实</title><script src="//cfgpassport2.eastmoney.com/captcha/scripts/em_capt.js"></script></html>',row)
+  self.assertEqual(row['coverage']['body'],'missing');self.assertEqual(row['coverage']['bodyUnavailable'],'source-challenge')
+  self.assertIn('source-challenge',row['materialErrors'])
 if __name__=='__main__':unittest.main()

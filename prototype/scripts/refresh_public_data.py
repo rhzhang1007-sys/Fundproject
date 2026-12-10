@@ -270,11 +270,18 @@ def detail_record(page, expected_comments=None, max_chars=50000, expected_post=N
     # Embedded replies are one page. No undocumented signed/private reply API is used.
     complete = expected_comments is not None and expected_comments == len(comments) and (
         expected_comments == 0 or payload is not None)
-    return dict(content=content[:max_chars], comments=comments,
-        coverage=dict(body='complete' if parser.found and len(content)<=max_chars else 'partial' if parser.found else 'missing',
-                      comments='complete' if complete else 'partial' if comments else 'unknown',
-                      fetchedComments=len(comments), reportedComments=expected_comments,
-                      commentSource='embedded-page',bodySource=body_basis, contentTruncated=len(content)>max_chars))
+    deleted_404 = (not parser.found) and ('error404_page' in page or 'error404.css' in page)
+    challenged = (not parser.found) and ('fd_guba_validate' in page or 'em_capt.js' in page or '<title>身份核实</title>' in page)
+    cov = dict(body='complete' if parser.found and len(content)<=max_chars else 'partial' if parser.found else 'missing',
+               comments='complete' if complete else 'partial' if comments else 'unknown',
+               fetchedComments=len(comments), reportedComments=expected_comments,
+               commentSource='embedded-page', bodySource='source-404' if deleted_404 else 'source-challenge' if challenged else body_basis,
+               contentTruncated=len(content)>max_chars)
+    if deleted_404:
+        cov['bodyUnavailable'] = 'deleted-404'
+    elif challenged:
+        cov['bodyUnavailable'] = 'source-challenge'
+    return dict(content=content[:max_chars], comments=comments, coverage=cov)
 
 
 def parse_detail(page, max_comments=0, max_chars=50000):

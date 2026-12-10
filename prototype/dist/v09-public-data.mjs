@@ -1,5 +1,11 @@
 import {safeUrl} from './core.mjs';
 export const PUBLIC_DATA_BASE='https://raw.githubusercontent.com/rhzhang1007-sys/Fundproject/main/prototype/dist/data/';
+const REMOTE_COOLDOWN_MS=300000;
+let remoteBlockedUntil=0,remoteFailures=0;
+export function isRemoteBlocked(now=Date.now()){return now<remoteBlockedUntil;}
+export function markRemoteOk(){remoteFailures=0;remoteBlockedUntil=0;}
+export function markRemoteFailed(now=Date.now(),immediate=false){if(immediate||++remoteFailures>=2)remoteBlockedUntil=now+REMOTE_COOLDOWN_MS;}
+export function resetRemoteCircuit(){remoteFailures=0;remoteBlockedUntil=0;}
 export function publicDataUrl(path){
  if(!/^(?:v07\/events\.json|v09\/market-daily\.json|v10\/activity\/(?:funds|stocks)\/\d{2}\.json|v10\/coverage\.json|v11\/observations\/\d{2}\.json|v12\/factors\/\d{2}\.json|v12\/news\/(?:funds|stocks)\/\d{2}\.json|v12\/posts\/(?:funds|stocks)\/[0-9A-Z]{1,12}\.json|archive\/(?:index|\d{4}-(?:0[1-9]|1[0-2]))\.json)$/.test(path))throw Error('公开数据路径无效');
  return PUBLIC_DATA_BASE+path;
@@ -30,10 +36,12 @@ export function validatePublicData(path,value){
  }
  return value;
 }
-export async function loadPublicData(path,fallback,{fetcher=fetch,timeout=8000}={}){
- const url=publicDataUrl(path),ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),timeout);
- try{const response=await fetcher(url,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'});if(!response.ok)throw Error('公开资料暂不可读');const remote=validatePublicData(path,await response.json());if(path.startsWith('v11/observations/'))return mergeObservations(fallback,remote);if(path.startsWith('v12/factors/'))return {schemaVersion:1,funds:{...fallback?.funds,...Object.fromEntries(Object.entries(remote.funds).map(([code,row])=>[code,(fallback?.funds?.[code]?.asOf||'')>row.asOf?fallback.funds[code]:row]))}};if(path.startsWith('v12/posts/'))return {schemaVersion:1,objectId:remote.objectId,records:mergePosts(fallback?.records,remote.records)};return (path.startsWith('v10/activity/')||path.startsWith('v12/news/'))&&fallback?.objects?mergeActivity(fallback,remote):remote;}
- catch{return fallback;}finally{clearTimeout(timer);}
+export async function loadPublicData(path,fallback,{fetcher=fetch,timeout=2500}={}){
+ const url=publicDataUrl(path),useCircuit=fetcher===fetch;
+ if(useCircuit&&isRemoteBlocked())return fallback;
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),timeout);
+ try{const response=await fetcher(url,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'});if(!response.ok)throw Error('公开资料暂不可读');if(useCircuit)markRemoteOk();const remote=validatePublicData(path,await response.json());if(path.startsWith('v11/observations/'))return mergeObservations(fallback,remote);if(path.startsWith('v12/factors/'))return {schemaVersion:1,funds:{...fallback?.funds,...Object.fromEntries(Object.entries(remote.funds).map(([code,row])=>[code,(fallback?.funds?.[code]?.asOf||'')>row.asOf?fallback.funds[code]:row]))}};if(path.startsWith('v12/posts/'))return {schemaVersion:1,objectId:remote.objectId,records:mergePosts(fallback?.records,remote.records)};return (path.startsWith('v10/activity/')||path.startsWith('v12/news/'))&&fallback?.objects?mergeActivity(fallback,remote):remote;}
+ catch(e){if(useCircuit&&(!e||e.name==='AbortError'||e instanceof TypeError))markRemoteFailed(Date.now(),e?.name==='AbortError');return fallback;}finally{clearTimeout(timer);}
 }
 export function mergeActivity(local,remote){
  const union=(a=[],b=[],key=x=>x.id)=>[...new Map([...a,...b].map(x=>[key(x),x])).values()];
