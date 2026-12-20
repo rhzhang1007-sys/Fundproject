@@ -39,10 +39,14 @@ const ext=(url,label)=>safeUrl(url)?`<a class="v7-link" href="${h(safeUrl(url))}
 const opts=(list,value)=>list.map(([id,name])=>`<option value="${h(id)}" ${id===value?'selected':''}>${h(name)}</option>`).join('');
 const NAV=[['holdings','我的持仓','layers'],['analysis','持仓分析','chart'],['news','事件时间轴','calendar'],['sources','公共资料库','file'],['discussion','帖子与评论','message'],['library','我的资料库','folder'],['settings','设置','gear']];
 function startingAccount(){try{return initializeHoldings(localStorage);}catch{return read('zhijian-holdings-v08',{items:[]});}}
-const S={view:'holdings',account:startingAccount(),cfg:read('zhijian-v07-cfg',{url:'',key:'',model:''}),focus:'portfolio',detail:'portfolio',analysis:'portfolio',analysisFund:'',timelineScope:'related',timelineAlertsOnly:false,goal:read('zhijian-targets-v13',null),sourcePage:0,newsPage:0,forumDay:new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),timelineMode:'fund',timelineId:'',timelineSearch:'',older:false,sourceId:'',sourceQuery:'',discussionId:'',discussionSearch:'',bounds:read('zhijian-boundaries-v08',{fund:null,company:null,loss:null}),selected:new Set(),forumSelected:new Set(),ai:null,aiQuestions:{},analysisModule:'overlap',overlapMode:'portfolio',overlapA:'',overlapB:'',historyScope:'portfolio',analysisAIOpen:false,analysisPeer:''};
+const S={view:'holdings',account:startingAccount(),cfg:read('zhijian-v07-cfg',{url:'',key:'',model:''}),focus:'portfolio',detail:'portfolio',analysis:'portfolio',analysisFund:'',timelineScope:'related',timelineAlertsOnly:false,readAlerts:new Set(Array.isArray(read('zhijian-read-alerts-v25',[]))?read('zhijian-read-alerts-v25',[]):[]),goal:read('zhijian-targets-v13',null),sourcePage:0,newsPage:0,forumDay:new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),timelineMode:'fund',timelineId:'',timelineSearch:'',older:false,sourceId:'',sourceQuery:'',discussionId:'',discussionSearch:'',bounds:read('zhijian-boundaries-v08',{fund:null,company:null,loss:null}),selected:new Set(),forumSelected:new Set(),ai:null,aiQuestions:{},analysisModule:'overlap',overlapMode:'portfolio',overlapA:'',overlapB:'',historyScope:'portfolio',analysisAIOpen:false,analysisPeer:''};
 function currentTheme(){return document.documentElement.dataset.theme==='dark'?'dark':'light';}
 function setTheme(next){const mode=next==='dark'?'dark':'light';document.documentElement.dataset.theme=mode;try{localStorage.setItem('zhijian-theme-v25',mode);}catch{}const btnEl=$('#v25-theme-toggle');if(btnEl)btnEl.title=mode==='dark'?'切换浅色主题':'切换深色主题';}
-function currentAlerts(){return portfolioAlerts(D.events,model(),today());}
+function currentAlerts(){return portfolioAlerts(D.events,model(),today(),{readIds:S.readAlerts});}
+function persistReadAlerts(){const arr=[...S.readAlerts].slice(-400);S.readAlerts=new Set(arr);try{localStorage.setItem('zhijian-read-alerts-v25',JSON.stringify(arr));}catch{}}
+function markAlertsRead(ids){let changed=false;for(const id of ids||[]){if(id&&!S.readAlerts.has(id)){S.readAlerts.add(id);changed=true;}}if(changed)persistReadAlerts();return changed;}
+function markObjectAlertRead(oid){const a=currentAlerts().byObject.get(oid);if(!a)return false;return markAlertsRead(a.relatedIds||[a.id]);}
+function markEventAlertRead(eventId){const found=currentAlerts().items.find(x=>x.id===eventId||(x.relatedIds||[]).includes(eventId));return markAlertsRead(found?.relatedIds||[eventId]);}
 const D={funds:[],reference:{funds:[],nodes:[],edges:[],sources:[]},events:[],analytics:EMPTY_ANALYTICS,forum:{records:[],metrics:[]},stocks:[],industry:[],archivedEvents:[],timelineOptions:{fund:[],company:[]},worldStocks:null,market:{boards:[],valuations:[]}};
 S.accountLoading=Boolean(S.account.items?.length);
 S.cfg.mode??=(S.cfg.url&&S.cfg.key&&S.cfg.model?'custom':'shared');
@@ -86,7 +90,7 @@ function render(){
  $('#v7-nav').innerHTML=NAV.slice(0,6).map(([id,name,symbol])=>`<a href="#${id}" title="${h(name)}" class="${S.view===id?'on':''}" ${S.view===id?'aria-current="page"':''}>${icon(symbol)}<span>${h(name)}</span></a>`).join('');
  const topNav=$('#v25-top-nav');if(topNav)topNav.innerHTML=NAV.slice(0,6).map(([id,name])=>`<a href="#${id}" class="${S.view===id?'on':''}" ${S.view===id?'aria-current="page"':''}>${h(name)}</a>`).join('');
  $('.v7-side-foot').innerHTML=`<a href="#guide" title="使用手册" class="${S.view==='guide'?'on':''}">${icon('book')}<span>使用手册</span></a><a href="#settings" title="设置" class="${S.view==='settings'?'on':''}">${icon('gear')}<span>设置</span></a>`;
- const bellDot=$('#v25-bell-dot');if(bellDot)bellDot.hidden=!alerts.summary.totalCount;
+ const bellDot=$('#v25-bell-dot');if(bellDot)bellDot.hidden=!alerts.summary.unreadCount;
  $('#v7-crumb').innerHTML=`<strong>${h(NAV.find(n=>n[0]===S.view)?.[1]||'使用手册')}</strong>`;
  const views={holdings:()=>viewHoldings(alerts),analysis:viewAnalysis,news:viewTimeline,sources:viewSources,discussion:viewDiscussion,library:()=>'<h1 class="v7-h1">我的资料库</h1>'+library.notebookView(),settings:viewSettings,guide:renderGuide};
  $('#v7-view').innerHTML=S.accountLoading&&['holdings','analysis','news','sources','discussion'].includes(S.view)?'<section class="v7-card">正在读取持仓资料…</section>':views[S.view]();$('#v7-foot').innerHTML='';$('#v7-pickbar').innerHTML='';graph=null;
@@ -101,20 +105,32 @@ function alertSummaryPill(alerts){
  const exp=s.totalExposurePct>0?` · 覆盖 ${s.totalExposurePct.toFixed(1)}% 持仓`:'';
  return `<button type="button" class="v25-alert-pill${cls}" data-act="open-alerts"><span class="v25-alert-dot"></span><span>${s.totalCount} 条重大转折提醒${exp}</span><span>→</span></button>`;
 }
+function alertSubjectBadge(item){
+ if(!item?.primaryObjectName)return '';
+ const kindLabel=item.subjectKind==='stock'?'股票':'基金';
+ return `<span class="v25-subject-pill">${h(kindLabel)} · <strong>${h(item.primaryObjectName)}</strong>${item.primaryObjectCode?' '+h(item.primaryObjectCode):''}</span>`;
+}
 function inspectorAlertCard(alert){
  if(!alert)return '';
  const ev=alert.event;
  const expText=Number.isFinite(alert.exposurePct)?` · 暴露 ${alert.exposurePct.toFixed(2)}%`:'';
- return `<section class="v25-alert-card"><div class="v25-alert-card-head"><strong>重大转折提醒</strong><span class="g-badge is-${h(alert.level)}">${h(alert.label)}${h(expText)}</span></div><p>${h(ev.title)}</p><small>${h(ev.date)} · ${h(ev.source)} · ${h(alert.reason)}</small><div class="v7-actions">${btn('alert-ai','AI 转折解读',ev.id,'v7-btn primary')}${btn('read-event','正文',ev.id,'v7-btn')}${ext(ev.url,'原文')}</div></section>`;
+ const extra=alert.relatedCount>1?` · 同对象共 ${alert.relatedCount} 条`:'';
+ return `<section class="v25-alert-card ${alert.read?'is-read':''}"><div class="v25-alert-card-head"><strong>${alert.read?'重大转折（已读）':'重大转折提醒'}</strong><span class="g-badge is-${h(alert.level)}">${h(alert.label)}${h(expText)}</span></div><div class="v25-alert-subject-row">${alertSubjectBadge(alert)}</div><p>${h(ev.title)}</p><small>${h(ev.date)} · ${h(ev.source)} · ${h(alert.reason)}${h(extra)}</small><div class="v7-actions">${btn('alert-ai','AI 转折解读',ev.id,'v7-btn primary')}${btn('read-event','正文',ev.id,'v7-btn')}${ext(ev.url,'原文')}${alert.read?'':btn('mark-alert-read','标为已读',ev.id,'v15-text-link')}</div></section>`;
+}
+function renderRadarItem(item){
+ const ev=item.event;
+ const fundsText=item.matchedFunds.slice(0,3).map(f=>f.name+(Number.isFinite(f.weight)?`（持仓${f.weight.toFixed(2)}%）`:'')).join('、')+(item.matchedFunds.length>3?` 等${item.matchedFunds.length}只基金`:'');
+ const extra=item.relatedCount>1?` · 同对象另有 ${item.relatedCount-1} 条相关提醒`:'';
+ return `<article class="v25-radar-item ${item.read?'is-read':''}"><div class="v25-radar-top"><div class="v25-radar-tags">${alertSubjectBadge(item)}<span class="g-badge is-${h(item.level)}">${h(item.label)}</span>${item.read?'<span class="v25-read-tag">已读</span>':''}</div><span class="v8-muted">${h(ev.date)} · ${h(ev.source)}${Number.isFinite(item.exposurePct)?' · 占组合 '+item.exposurePct.toFixed(2)+'%':''}</span></div><h4>${h(ev.title)}</h4><p>${h(item.reason)}${fundsText?' · 关联基金：'+h(fundsText):''}${h(extra)}</p><div class="v7-actions">${item.primaryObjectId?btn('focus-alert','图谱定位',item.primaryObjectId,'v7-btn'):''}${btn('alert-ai','AI 转折解读',ev.id,'v7-btn primary')}${btn('read-event','正文',ev.id,'v7-link')}${ext(ev.url,'原文')}${item.read?'':btn('mark-alert-read','标为已读',ev.id,'v15-text-link')}</div></article>`;
 }
 function openAlertsDialog(){
  const alerts=currentAlerts(),s=alerts.summary;
- const head=s.totalCount?`<p class="v8-muted">近 ${s.windowDays} 日共识别 <strong>${s.totalCount}</strong> 条与当前持仓相关的重大事件或转折信号（高关注 ${s.highCount} 条，转折观察 ${s.mediumCount} 条；合计关联暴露 ${s.totalExposurePct.toFixed(2)}%）。</p>`:`<p class="v8-muted">近 ${s.windowDays} 日内，当前持仓基金与重仓公司暂未触发高关注重大变故或转折规则；可在事件时间轴查看全部常规动态。</p>`;
- const body=alerts.items.slice(0,25).map(item=>{
-  const ev=item.event,fundsText=item.matchedFunds.slice(0,3).map(f=>f.name).join('、')+(item.matchedFunds.length>3?` 等${item.matchedFunds.length}只基金`:'');
-  return `<article class="v25-radar-item"><div class="v25-radar-top"><span class="g-badge is-${h(item.level)}">${h(item.label)}</span><span class="v8-muted">${h(ev.date)} · ${h(ev.source)}${Number.isFinite(item.exposurePct)?' · 暴露 '+item.exposurePct.toFixed(2)+'%':''}</span></div><h4>${h(ev.title)}</h4><p>${h(item.reason)}${fundsText?' · 涉及 '+h(fundsText):''}</p><div class="v7-actions">${item.primaryObjectId?btn('focus-alert','图谱定位',item.primaryObjectId,'v7-btn'):''}${btn('alert-ai','AI 转折解读',ev.id,'v7-btn primary')}${btn('read-event','正文',ev.id,'v7-link')}${ext(ev.url,'原文')}</div></article>`;
- }).join('');
- dialog('重大事件与转折提醒',head+`<div class="v25-radar-list">${body||'<div class="v7-empty"><strong>当前持仓整体平稳</strong>常规公告与资讯仍可在「事件时间轴」按基金或公司查阅。</div>'}</div><div class="v7-actions">${btn('go-alerts-timeline','去事件时间轴查看全部','','v7-btn')}</div>`);
+ const unread=alerts.items.filter(x=>!x.read),readItems=alerts.items.filter(x=>x.read);
+ const criteria=`<p class="v8-muted" style="font-size:12.5px;margin-top:4px">筛选口径：近 ${s.windowDays} 日直接持仓基金重大动态，或底层穿透暴露 ≥ 0.30% 的高危重大变故 / ≥ 0.80% 的经营与政策转折，按公司合并去重。</p>`;
+ const head=s.totalCount?`<div class="v25-radar-header"><p class="v8-muted" style="margin:0">当前未读 <strong>${s.unreadCount}</strong> 条（共 ${s.totalCount} 条，高关注 ${s.highCount} 条；未读关联暴露 ${s.unreadExposurePct.toFixed(2)}%）。</p>${s.unreadCount?btn('mark-all-alerts-read','全部标为已读','','v7-btn'):''}</div>${criteria}`:`<p class="v8-muted">近 ${s.windowDays} 日内，当前持仓基金与核心重仓公司暂未触发重大变故或转折规则。</p>${criteria}`;
+ const unreadHtml=unread.length?`<div class="v25-radar-list">${unread.map(renderRadarItem).join('')}</div>`:(s.totalCount?'<div class="v7-empty"><strong>当前重大转折已全部阅读</strong>下方可展开查看已读记录。</div>':'<div class="v7-empty"><strong>当前持仓整体平稳</strong>常规公告与资讯仍可在「事件时间轴」按基金或公司查阅。</div>');
+ const readHtml=readItems.length?`<details class="v15-more" style="margin-top:14px"><summary>已读提醒（${readItems.length} 条）</summary><div class="v25-radar-list" style="margin-bottom:12px">${readItems.map(renderRadarItem).join('')}</div></details>`:'';
+ dialog('重大事件与转折提醒',head+unreadHtml+readHtml+`<div class="v7-actions">${btn('go-alerts-timeline','去事件时间轴查看全部','','v7-btn')}</div>`);
 }
 function donutMarkup(funds){
  const sorted=[...funds].sort((a,b)=>b.share-a.share);
@@ -142,9 +158,9 @@ function viewHoldings(alerts=currentAlerts()){
  const sortedFunds=[...m.funds].sort((a,b)=>b.share-a.share);
  const top3FundShare=sortedFunds.slice(0,3).reduce((s,f)=>s+f.share,0);
  const topFund=sortedFunds[0];
- const s=alerts.summary,lead=alerts.items[0];
- const alertBadge=s.totalCount?`<span class="g-badge is-${s.highCount?'high':'medium'}">${s.totalCount} 条提醒${s.totalExposurePct>0?' · 暴露 '+s.totalExposurePct.toFixed(1)+'%':''}</span>`:`<span class="v8-muted">近 ${s.windowDays} 日平稳</span>`;
- const alertPreview=lead?`<button type="button" class="v25-alert-headline" data-act="focus-alert" data-id="${h(lead.primaryObjectId||'portfolio')}"><strong>${h(lead.primaryObjectName?lead.primaryObjectName+'：':'')}${h(lead.event.title)}</strong><small>${h(lead.event.date)} · ${h(lead.event.source)} · 点击定位图谱</small></button>`:`<div class="v8-muted" style="font-size:12px">当前持仓基金与重仓公司暂未触发高关注重大转折，可点右上角查看详情。</div>`;
+ const s=alerts.summary,lead=alerts.items.find(x=>!x.read)||alerts.items[0];
+ const alertBadge=s.unreadCount?`<span class="g-badge is-${s.unreadHighCount?'high':'medium'}">${s.unreadCount} 条未读${s.unreadExposurePct>0?' · 暴露 '+s.unreadExposurePct.toFixed(1)+'%':''}</span>`:(s.totalCount?`<span class="v25-read-tag">已全部阅读 (${s.totalCount})</span>`:`<span class="v8-muted">近 ${s.windowDays} 日平稳</span>`);
+ const alertPreview=lead?`<button type="button" class="v25-alert-headline" data-act="focus-alert" data-id="${h(lead.primaryObjectId||'portfolio')}"><strong>${h(lead.primaryObjectName?`[${lead.subjectKind==='stock'?'股':'基'}] ${lead.primaryObjectName}：`:'')}${h(lead.event.title)}</strong><small>${h(lead.event.date)} · ${h(lead.event.source)}${Number.isFinite(lead.exposurePct)?' · 占组合 '+lead.exposurePct.toFixed(2)+'%':''} · 点击查看并标为已读</small></button>`:`<div class="v8-muted" style="font-size:13px">当前持仓基金与核心重仓公司暂未触发重大转折，可点右上角查看口径。</div>`;
  const maxStockShare=Math.max(1,...top10.map(c=>c.share));
  const topStocksList=top10.slice(0,6).map(c=>`<button type="button" class="v25-stock-row" data-act="inspect" data-id="${h(c.id)}"><span><span class="name">${h(c.name)}</span><span class="code">${h(c.code)}</span></span><span class="bar"><i style="width:${Math.min(100,(c.share/maxStockShare)*100).toFixed(1)}%"></i></span><span class="cnt">${c.paths.length} 只基金</span><strong>${pct(c.share)}</strong></button>`).join('');
  return `<section class="v25-bento-top">
@@ -245,16 +261,18 @@ function aiTitle(task,scope=S.view){const names={news_summary:'事件摘要',new
 function startAI({task,materials=[],question='',scope=S.view,work}){if(S.cfg.mode==='custom'&&(!S.cfg.url||!S.cfg.key||!S.cfg.model))return toast('请在设置中填写模型接口');const cfg=structuredClone(S.cfg),title=aiTitle(task,scope),key=JSON.stringify([scope,task,materials.map(x=>[x.id,x.text||'']),question]);if($('#v7-dialog').open)close();const job=aiJobs.start({scope,title,key,work:async progress=>{const value=work?await work(cfg,progress):{result:await requestAI(cfg,task,materials,question),materials};const generated=value.result.title;value.result.title=value.result.quality?.kind==='source-excerpts'?title+' · 原文要点':generated&&!['摘要','问题','模型结果','AI解读','解读'].includes(generated)&&!title.includes(generated)?(title+' · '+generated).slice(0,180):title;value.task=task;return value;}});paintAIStatus();return job.promise;}
 function runAI(task,materials,question=''){if(task.startsWith('analysis_'))materials=selectResearchMaterials(materials,task,S);if(!materials.length&&task!=='verify')return toast('请选择资料');return startAI({task,materials,question});}
 function currentAnalysisMaterials(){return researchMaterials(analysisModel(),D.v7,{...S,comparisonCatalogue:D.comparisons});}
-async function readEvent(id){const e=D.events.find(x=>x.id===id);if(!e)return;toast('正在读取正文…');try{const x=await eventBody(e);dialog(e.title,`<p class="v8-muted">${h(e.date)} · ${h(e.source)}</p><div class="v15-article-body">${h(x.body)}</div><div class="v7-actions">${ext(e.url,'原文')}${btn('collect-event','收藏',id)}</div>`);}catch(err){toast(err.message);}}
+async function readEvent(id){const e=D.events.find(x=>x.id===id);if(!e)return;if(markEventAlertRead(id))render();toast('正在读取正文…');try{const x=await eventBody(e);dialog(e.title,`<p class="v8-muted">${h(e.date)} · ${h(e.source)}</p><div class="v15-article-body">${h(x.body)}</div><div class="v7-actions">${ext(e.url,'原文')}${btn('collect-event','收藏',id)}</div>`);}catch(err){toast(err.message);}}
 
 async function onClick(e){if(e.target.closest('#v7-nav a[href="#holdings"],#v25-top-nav a[href="#holdings"],.v7-brand,.v25-top-brand')){S.focus='portfolio';S.detail='portfolio';if(S.view==='holdings')render();}
  const el=e.target.closest('[data-act]');if(!el)return;const act=el.dataset.act,id=el.dataset.id;try{
  if(act==='toggle-theme'){setTheme(currentTheme()==='dark'?'light':'dark');if(S.view==='settings')render();return;}
  if(act==='set-theme'){setTheme(id);if(S.view==='settings')render();return;}
  if(act==='open-alerts')return openAlertsDialog();
+ if(act==='mark-alert-read'){markEventAlertRead(id);const wasOpen=$('#v7-dialog').open;render();if(wasOpen)openAlertsDialog();return;}
+ if(act==='mark-all-alerts-read'){const allIds=currentAlerts().items.flatMap(x=>x.relatedIds||[x.id]);markAlertsRead(allIds);render();if($('#v7-dialog').open)openAlertsDialog();return toast('已将当前重大转折提醒标为已读');}
  if(act==='go-alerts-timeline'){close();S.timelineAlertsOnly=true;S.timelineId='';S.newsPage=0;location.hash='news';return render();}
- if(act==='focus-alert'){close();S.focus='portfolio';S.detail=id;if(S.view!=='holdings'){location.hash='holdings';return;}graph?.update(model(),'portfolio',{alerts:currentAlerts().byObject,selected:id});showDetail(id);return;}
- if(act==='alert-ai'){const ev=D.events.find(x=>x.id===id);if(!ev)return toast('未找到该事件');close();return startAI({task:'news_impact',scope:'news',materials:[{id:ev.id}],question:'请重点说明这条重大事件/转折信号的核心变化、通过哪些基金连接到当前持仓、暴露路径及接下来最值得核对的公告或进展。',work:(cfg,progress)=>analyzeEvents({events:[ev],cfg,task:'news_impact',question:'请重点说明这条重大事件/转折信号的核心变化、通过哪些基金连接到当前持仓、暴露路径及接下来最值得核对的公告或进展。',context:portfolioNewsContext([ev]),progress})});}
+ if(act==='focus-alert'){markObjectAlertRead(id);close();S.focus='portfolio';S.detail=id;if(S.view!=='holdings'){location.hash='holdings';return;}render();return;}
+ if(act==='alert-ai'){const ev=D.events.find(x=>x.id===id);if(!ev)return toast('未找到该事件');markEventAlertRead(id);close();render();return startAI({task:'news_impact',scope:'news',materials:[{id:ev.id}],question:'请重点说明这条重大事件/转折信号的核心变化、涉及的具体股票/基金、通过哪些基金连接到当前持仓及接下来最值得核对的公告或进展。',work:(cfg,progress)=>analyzeEvents({events:[ev],cfg,task:'news_impact',question:'请重点说明这条重大事件/转折信号的核心变化、涉及的具体股票/基金、通过哪些基金连接到当前持仓及接下来最值得核对的公告或进展。',context:portfolioNewsContext([ev]),progress})});}
  if(act==='timeline-alerts'){S.timelineAlertsOnly=!S.timelineAlertsOnly;S.newsPage=0;return render();}
  if(act==='guide-section'){e.preventDefault();return document.getElementById('guide-'+id)?.scrollIntoView({behavior:'smooth'});}
  if(act==='guide-analysis'){S.analysisModule=id;return location.hash='analysis';}
