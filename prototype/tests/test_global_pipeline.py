@@ -112,4 +112,45 @@ class GlobalTests(unittest.TestCase):
   post=json.loads((d/'v10/activity/funds/01.json').read_text())['objects']['fund000001']['forum']
   self.assertEqual(len(post['records']),30);self.assertEqual(post['listCoverage']['status'],'daily-cap-reached');self.assertEqual(post['metrics'][0]['coverage'],'daily-cap')
 
+ def test_cold_zero_post_funds_defer_while_active_funds_and_stocks_stay_daily(self):
+  root,d,cfg=self.fixture();cfg['forumDaily'].update(pagesPerVisit=2,collectionDays=7,coldFundIntervalDays=7,coldEmptyStreak=2)
+  seen=[]
+  def fetch(url):
+   q=parse_qs(urlparse(url).query);code=q['code'][0];p=int(q['p'][0]);seen.append(code)
+   if code=='of000001' and p==1:return json.dumps({'rc':1,'re':[dict(post_id=10,post_title='活跃基金帖',post_publish_time='2026-11-23 10:00:00',post_top_status=0)]})
+   return json.dumps({'rc':1,'re':[]})
+  g.run(root,cfg,fetch,date(2026,11,24),time.monotonic()+120)
+  self.assertEqual(set(seen),{'of000001','of000002','600000'})
+  # Day 2: fund000002 has its second confirmed-empty scan and enters cold tier; stock600000 stays hot even with 0 posts.
+  seen.clear()
+  g.run(root,cfg,fetch,date(2026,11,25),time.monotonic()+120)
+  self.assertEqual(set(seen),{'of000001','of000002','600000'})
+  st=json.loads((d/'v10/forum-state.json').read_text())
+  self.assertEqual(st['objects']['fund000002']['tier'],'cold');self.assertEqual(st['objects']['fund000002']['nextListDay'],'2026-12-02')
+  self.assertEqual(st['objects']['fund000001']['tier'],'hot');self.assertNotIn('nextListDay',st['objects']['stock600000'])
+  # Day 3: cold fund000002 is skipped (0 HTTP calls), while active fund000001 and stock600000 still scan daily.
+  seen.clear()
+  r3=g.run(root,cfg,fetch,date(2026,11,26),time.monotonic()+120)
+  self.assertEqual(set(seen),{'of000001','600000'});self.assertEqual(r3['coldSkipped'],1)
+  # Day 9 (2026-12-02 == nextListDay): cold fund000002 rechecks; if a post appears it immediately promotes back to hot.
+  seen.clear()
+  def fetch_wake(url):
+   q=parse_qs(urlparse(url).query);code=q['code'][0];p=int(q['p'][0]);seen.append(code)
+   if code=='of000002' and p==1:return json.dumps({'rc':1,'re':[dict(post_id=99,post_title='冷门基金突然有帖',post_publish_time='2026-12-01 09:00:00',post_top_status=0)]})
+   return json.dumps({'rc':1,'re':[]})
+  g.run(root,cfg,fetch_wake,date(2026,12,2),time.monotonic()+120)
+  self.assertIn('of000002',seen)
+  st2=json.loads((d/'v10/forum-state.json').read_text())
+  self.assertEqual(st2['objects']['fund000002']['tier'],'hot');self.assertNotIn('nextListDay',st2['objects']['fund000002'])
+
+ def test_existing_multi_day_empty_fund_bootstraps_directly_into_cold_tier(self):
+  root,d,cfg=self.fixture();cfg['forumDaily'].update(collectionDays=7,coldFundIntervalDays=7,coldEmptyStreak=2)
+  write(d/'v10/forum-state.json',{'schemaVersion':1,'cursor':0,'detailCursor':0,'objects':{'fund000002':{'coveredFrom':'2026-11-10','throughDay':'2026-11-22'}}})
+  seen=[]
+  def fetch(url):seen.append(parse_qs(urlparse(url).query)['code'][0]);return json.dumps({'rc':1,'re':[]})
+  r=g.run(root,cfg,fetch,date(2026,11,24),time.monotonic()+120)
+  self.assertNotIn('of000002',seen);self.assertEqual(r['coldSkipped'],1)
+  st=json.loads((d/'v10/forum-state.json').read_text())
+  self.assertEqual(st['objects']['fund000002']['nextListDay'],'2026-11-29')
+
 if __name__=='__main__':unittest.main()
