@@ -1,14 +1,20 @@
 import {graphSubset} from './v08-model.mjs';
 const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const weight=v=>Number.isFinite(v)?v.toFixed(2)+'%':'占比待核';
+const WORLD_W=1060,WORLD_H=620,NODE_W=224;
 export function createGraph(root,api){
  let m,focus='portfolio',selected='portfolio',hovered=null,alerts=new Map(),z=1,x=0,y=0,pan=null,pts=new Map(),pinch=null,gestureScale=1,anim;
  let currentEdges=[],currentById=new Map();
- root.innerHTML='<div class="g-viewport" tabindex="0" aria-label="关联图谱"><div class="g-world"><svg class="g-lines" width="880" height="680" aria-hidden="true"></svg><div class="g-nodes"></div></div></div>';
+ root.innerHTML=`<div class="g-viewport" tabindex="0" aria-label="关联图谱"><div class="g-world"><svg class="g-lines" width="${WORLD_W}" height="${WORLD_H}" aria-hidden="true"></svg><div class="g-nodes"></div></div></div>`;
  const view=root.querySelector('.g-viewport'),world=root.querySelector('.g-world'),nodes=root.querySelector('.g-nodes'),svg=root.querySelector('svg');
- function transform(smooth=true){world.style.transition=smooth?'transform 450ms cubic-bezier(.22,1,.36,1)':'none';world.style.transform=`translate(${x}px,${y}px) scale(${z})`;}
- function fit(){z=Math.max(.25,Math.min(1,view.clientWidth/880,(view.clientHeight||600)/680));x=(view.clientWidth-880*z)/2;y=((view.clientHeight||600)-680*z)/2;transform();}
- function zoom(next,cx=view.clientWidth/2,cy=view.clientHeight/2){const old=z;z=Math.max(.25,Math.min(2.5,next));x=cx-(cx-x)*z/old;y=cy-(cy-y)*z/old;transform(false);}
+ function transform(smooth=true){world.style.transition=smooth?'transform 420ms cubic-bezier(.22,1,.36,1)':'none';world.style.transform=`translate(${x}px,${y}px) scale(${z})`;}
+ function fit(){
+  const vw=view.clientWidth||960,vh=view.clientHeight||560;
+  z=Math.max(.45,Math.min(1.12,(vw-24)/WORLD_W,(vh-16)/WORLD_H));
+  x=(vw-WORLD_W*z)/2;y=(vh-WORLD_H*z)/2;
+  transform();
+ }
+ function zoom(next,cx=view.clientWidth/2,cy=view.clientHeight/2){const old=z;z=Math.max(.35,Math.min(2.5,next));x=cx-(cx-x)*z/old;y=cy-(cy-y)*z/old;transform(false);}
 
  function connectedSet(targetId){
   if(!targetId||targetId==='portfolio')return null;
@@ -42,6 +48,13 @@ export function createGraph(root,api){
   }
  }
 
+ function layoutColumn(count,minStep,maxSpan,nodeH=56){
+  if(count<=1)return {start:(WORLD_H-nodeH)/2,step:0};
+  const step=Math.min(minStep,maxSpan/(count-1));
+  const total=(count-1)*step+nodeH;
+  return {start:Math.max(8,(WORLD_H-total)/2),step};
+ }
+
  function update(model,next=focus,opts={}){
   m=model;focus=next;
   if(opts.alerts instanceof Map)alerts=opts.alerts;
@@ -50,42 +63,35 @@ export function createGraph(root,api){
   const maxFund=Math.max(1,...group.funds.map(f=>Number.isFinite(f.share)?f.share:0));
   const maxComp=Math.max(1,...group.companies.map(c=>Number.isFinite(c.share)?c.share:0));
   if(group.kind==='portfolio'){
-   arr.push({id:'portfolio',name:'我的组合',sub:m.total?'¥'+m.total.toLocaleString('zh-CN'):'',meta:`${m.funds.length} 只基金`,kind:'portfolio',x:12,y:296,pctBar:null});
-   const fCount=group.funds.length;
-   const fStep=fCount>1?Math.min(68,570/(fCount-1)):0;
-   const fStart=fCount>1?Math.max(18,(650-(fCount-1)*fStep-58)/2):296;
+   arr.push({id:'portfolio',name:'我的组合',sub:m.total?'¥'+m.total.toLocaleString('zh-CN'):'',meta:`${m.funds.length} 只基金`,kind:'portfolio',x:16,y:(WORLD_H-64)/2,pctBar:null});
+   const fCol=layoutColumn(group.funds.length,66,530,56);
    group.funds.forEach((f,i)=>{
-    arr.push({id:f.id,name:f.name,sub:f.share.toFixed(2)+'%',kind:'fund',x:296,y:fStart+i*fStep,pctBar:Math.max(6,Math.min(100,(f.share/maxFund)*100))});
+    arr.push({id:f.id,name:f.name,sub:f.share.toFixed(2)+'%',kind:'fund',x:388,y:fCol.start+i*fCol.step,pctBar:Math.max(6,Math.min(100,(f.share/maxFund)*100))});
     edges.push(['portfolio',f.id]);
    });
-   const cCount=group.companies.length;
-   const cStep=cCount>1?Math.min(64,590/(cCount-1)):0;
-   const cStart=cCount>1?Math.max(14,(656-(cCount-1)*cStep-58)/2):296;
+   const cCol=layoutColumn(group.companies.length,60,545,56);
    group.companies.forEach((c,i)=>{
-    arr.push({id:c.id,name:c.name,sub:weight(c.share),kind:'company',x:642,y:cStart+i*cStep,pctBar:Number.isFinite(c.share)?Math.max(6,Math.min(100,(c.share/maxComp)*100)):0});
+    arr.push({id:c.id,name:c.name,sub:weight(c.share),kind:'company',x:818,y:cCol.start+i*cCol.step,pctBar:Number.isFinite(c.share)?Math.max(6,Math.min(100,(c.share/maxComp)*100)):0});
     for(const f of group.funds)if(c.paths.some(p=>p.fundId===f.id))edges.push([f.id,c.id]);
    });
   }else if(group.kind==='fund'&&group.root){
    const f=group.root;
-   arr.push({id:f.id,name:f.name,sub:weight(f.share),kind:'fund',x:96,y:296,pctBar:100});
-   const cCount=group.companies.length;
-   const cStep=cCount>1?Math.min(64,590/(cCount-1)):0;
-   const cStart=cCount>1?Math.max(14,(656-(cCount-1)*cStep-58)/2):296;
+   arr.push({id:f.id,name:f.name,sub:weight(f.share),kind:'fund',x:120,y:(WORLD_H-64)/2,pctBar:100});
+   const cCol=layoutColumn(group.companies.length,60,545,56);
    const weights=group.companies.map(c=>f.holdings.find(r=>r.code===c.code)?.weight??0);
    const maxW=Math.max(1,...weights);
    group.companies.forEach((c,i)=>{
     const w=f.holdings.find(r=>r.code===c.code)?.weight;
-    arr.push({id:c.id,name:c.name,sub:weight(w),kind:'company',x:548,y:cStart+i*cStep,pctBar:Number.isFinite(w)?Math.max(6,Math.min(100,(w/maxW)*100)):0});
+    arr.push({id:c.id,name:c.name,sub:weight(w),kind:'company',x:680,y:cCol.start+i*cCol.step,pctBar:Number.isFinite(w)?Math.max(6,Math.min(100,(w/maxW)*100)):0});
     edges.push([f.id,c.id]);
    });
   }else if(group.root){
    const c=group.root;
-   arr.push({id:c.id,name:c.name,sub:weight(c.share),kind:'company',x:548,y:296,pctBar:100});
+   arr.push({id:c.id,name:c.name,sub:weight(c.share),kind:'company',x:680,y:(WORLD_H-64)/2,pctBar:100});
    const funds=group.funds.slice(0,8);
-   const fStep=funds.length>1?Math.min(72,560/(funds.length-1)):0;
-   const fStart=funds.length>1?Math.max(20,(650-(funds.length-1)*fStep-58)/2):296;
+   const fCol=layoutColumn(funds.length,70,530,56);
    funds.forEach((f,i)=>{
-    arr.push({id:f.id,name:f.name,sub:weight(f.share),kind:'fund',x:96,y:fStart+i*fStep,pctBar:Math.max(6,Math.min(100,(f.share/maxFund)*100))});
+    arr.push({id:f.id,name:f.name,sub:weight(f.share),kind:'fund',x:120,y:fCol.start+i*fCol.step,pctBar:Math.max(6,Math.min(100,(f.share/maxFund)*100))});
     edges.push([f.id,c.id]);
    });
   }
@@ -99,7 +105,7 @@ export function createGraph(root,api){
    el.classList.remove('leaving');
    el.style.left=n.x+'px';el.style.top=n.y+'px';
    const alert=alerts.get(n.id);
-   const badge=alert&&!alert.indirect?`<span class="g-badge is-${h(alert.level)}">${h(alert.label)}</span>`:'';
+   const badge=alert&&!alert.indirect&&!alert.read?`<span class="g-badge is-${h(alert.level)}">${h(alert.label)}</span>`:'';
    const bar=n.pctBar!==null?`<span class="g-bar" aria-hidden="true"><i style="width:${n.pctBar.toFixed(1)}%"></i></span>`:'';
    const meta=n.meta?`<span class="g-meta">${h(n.meta)}</span>`:'';
    el.innerHTML=`<button class="g-focus" data-g-focus="${h(n.id)}"><span class="g-head"><strong>${h(n.name)}</strong>${badge}</span><span class="g-sub"><small>${h(n.sub)}</small>${meta}</span>${bar}</button><button class="g-detail" data-g-detail="${h(n.id)}" aria-label="查看${h(n.name)}详情">↗</button>`;
@@ -109,8 +115,8 @@ export function createGraph(root,api){
    svg.innerHTML=edges.map(([aId,bId])=>{
     const a=byId.get(aId),b=byId.get(bId);
     if(!a||!b)return '';
-    const w=198,cy=30,mx=(a.x+w+b.x)/2;
-    return `<path data-from="${h(aId)}" data-to="${h(bId)}" d="M${a.x+w},${a.y+cy} C${mx},${a.y+cy} ${mx},${b.y+cy} ${b.x},${b.y+cy}"/>`;
+    const cy=29,mx=(a.x+NODE_W+b.x)/2;
+    return `<path data-from="${h(aId)}" data-to="${h(bId)}" d="M${a.x+NODE_W},${a.y+cy} C${mx},${a.y+cy} ${mx},${b.y+cy} ${b.x},${b.y+cy}"/>`;
    }).join('');
    applyHighlight();
   },20);
