@@ -25,7 +25,7 @@ def prepare(root, destination, *, profile='full', revision='', api_origin=None):
         if profile=='pages' and relative=='data/v12/nav':return names
         return []
     def tree(src,dst):shutil.copytree(src,dst,dirs_exist_ok=True,ignore=filtered)
-    allowed = {'index.html', 'natural.css', 'v07.css', 'v08.css', 'v15.css'}
+    allowed = {'index.html', 'natural.css', 'v07.css', 'v08.css', 'v15.css', 'v25-theme.css'}
     pending = ['v08.mjs']
     while pending:
         name = pending.pop()
