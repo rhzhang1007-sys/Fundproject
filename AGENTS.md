@@ -1,6 +1,6 @@
 # Fundproject 项目规则与当前状态
 
-更新时间：2026-11-30（北京时间）
+更新时间：2026-12-20（北京时间）
 
 ## 当前入口
 
@@ -8,7 +8,7 @@
 - 正式网页：<https://rhzhang1007-sys.github.io/Fundproject/>。
 - GitHub：<https://github.com/rhzhang1007-sys/Fundproject>。
 - AI/按需补读后台：<https://fundproject-api.onrender.com>。
-- 当前状态和代码/数据目录见`docs/当前进度与执行口径.md`；完整项目历史和交接见`output/交接给反重力-项目全貌与部署状态-2026-11-30.md`。
+- 当前状态和代码/数据目录见`docs/当前进度与执行口径.md`；v2.5 视觉与布局规范见`DESIGN.md`。
 - 正式目录为`/Users/zrh/GitHub/Fundproject`。旧路径`/Users/zrh/codex/Fundproject`为兼容符号链接。
 
 ## 文件与数据保留
@@ -51,8 +51,8 @@
 - GitHub Actions处理公开数据的日常采集；Render负责网页默认AI、服务状态和按需补读；Pages提供静态网站。这三者职责不同。
 - 日更后需查看Actions结果、数据coverage/health、提交时间和Pages索引。`partial`必须如实报告。数据新提交通常在浏览器刷新/重新读取后可见。
 - 网页已正式发布。代码更新按现有Pages workflow发布，公开数据更新按Actions现有提交流程；不要为了“验证”直接重建或覆盖当前数据版本。
-- 本轮外部发布已获过用户授权，但本次整理只改本机文件，不改TeamHub、不重新部署、不采集新数据。
-- WorkBuddy正在运行的采集与新产出应单独确认归属；不要擅自停止、覆盖、重启或改写其工作队列。
+- 远端`main`持续接收 GitHub Actions 自动数据提交；本地代码修改优先留在工作分支（如 `feat/forum-cold-hot`），由用户通过 GitHub Desktop 提交推送并在 GitHub 网页合并 PR 到 `main`。**每次准备更新前，需主动提供英文 GitHub Desktop Summary。**
+- 禁止擅自推送远端或修改 TeamHub。WorkBuddy正在运行的采集与新产出应单独确认归属；不要擅自停止、覆盖、重启或改写其工作队列。
 
 ## 清晰表达与操作
 
