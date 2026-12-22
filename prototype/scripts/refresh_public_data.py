@@ -57,7 +57,7 @@ def merge_events(previous, incoming, as_of, days=30):
         if date > as_of:
             raise ValueError('Future publication date')
         clean = {k: e.get(k) for k in ('id', 'entityCode', 'entityName', 'title', 'summary', 'date', 'source', 'url', 'kind', 'entityCodes', 'entities', 'summaryBasis', 'sourceRecordId', 'publishedAt', 'topics', 'entityHints', 'contentCoverage', 'originPublishedAt', 'publicationTimeBasis', 'eventOccurredAt', 'sourceSecurityRefs')}
-        for metadata in ['urlRole','sourceInputVersion']:
+        for metadata in ['urlRole','sourceInputVersion','turningPoint']:
             if e.get(metadata):clean[metadata]=e[metadata]
         clean['url'] = canonical_url(e['url'])
         # Group exact title duplicates within the same entity and publication day only.
@@ -70,6 +70,8 @@ def merge_events(previous, incoming, as_of, days=30):
         if key not in combined:
             combined[key] = {**clean, 'sources': []}
         row = combined[key]; url_keys[url_key]=key
+        if e.get('turningPoint') and not row.get('turningPoint'):
+            row['turningPoint']=e['turningPoint']
         if record_key:record_keys[record_key]=key
         codes=set(row.get('entityCodes') or [row['entityCode']]) | set(e.get('entityCodes') or [e['entityCode']])
         row['entityCodes']=sorted(codes)

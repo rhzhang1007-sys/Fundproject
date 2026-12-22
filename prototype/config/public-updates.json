@@ -75,9 +75,11 @@
   },
   "retentionMode": "rolling-30-days",
   "newsLLM": {
-    "enabled": false,
-    "maxCallsPerBatch": 3,
-    "maxRecordsPerBatch": 8
+    "enabled": true,
+    "maxCallsPerBatch": 8,
+    "batchSize": 18,
+    "maxRecordsPerBatch": 144,
+    "windowDays": 14
   },
   "dailyDispatch": {
     "enabled": true,

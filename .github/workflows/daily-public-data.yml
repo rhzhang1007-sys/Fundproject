@@ -52,6 +52,7 @@ jobs:
         run: |
           python -m unittest discover -s prototype/tests -p 'test_public_updates*.py'
           python -m unittest discover -s prototype/tests -p 'test_news_pipeline.py'
+          python -m unittest discover -s prototype/tests -p 'test_turning_points.py'
           python -m unittest discover -s prototype/tests -p 'test_global_*.py'
           python -m unittest discover -s prototype/tests -p 'test_overnight_import.py'
           python -m unittest discover -s prototype/tests -p 'test_daily_factors.py'
@@ -78,6 +79,11 @@ jobs:
       - name: Daily public news and market facts
         id: collect
         if: github.event_name != 'push' && steps.gate.outputs.enabled == 'true' && steps.daily.outputs.run == 'true'
+        env:
+          LLM_API_URL: https://api.zhizengzeng.com/v1/chat/completions
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: glm-5.3-flash
+          LLM_DAILY_BUDGET: ${{ vars.LLM_DAILY_BUDGET || '5' }}
         run: |
           python prototype/scripts/daily_pipeline.py --collect --news-only
           node prototype/daily-runtime.mjs mark news
@@ -92,7 +98,7 @@ jobs:
           status=Path('prototype/dist/data/v09/update-status.json')
           ready=json.loads(status.read_text()) if status.exists() else {}
           paths=['prototype/dist/data/v09/update-status.json','prototype/dist/data/v14/runtime/news.json']
-          if ready.get('newsReady'): paths+=['prototype/dist/data/v07/events.json','prototype/dist/data/archive','prototype/dist/data/v12/news','prototype/dist/data/v12/news-shard-status.json']
+          if ready.get('newsReady'): paths+=['prototype/dist/data/v07/events.json','prototype/dist/data/archive','prototype/dist/data/v12/news','prototype/dist/data/v12/news-shard-status.json','prototype/dist/data/v12/turning-points-cache.json','prototype/dist/data/v08/llm-usage.json','prototype/dist/data/v08/llm-usage']
           if ready.get('marketReady'): paths+=['prototype/dist/data/v09/market-daily.json','prototype/dist/data/v09/market-history']
           existing=[p for p in paths if Path(p).exists()]
           if existing:subprocess.run(['git','add','--',*existing],check=True)
