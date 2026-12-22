@@ -1188,7 +1188,88 @@ html[data-theme="dark"] .v25-ico-moon { display: none; }
   border: 1px solid var(--t-inner-border);
   color: var(--t-ink-3);
 }
-.v25-alert-subject-row { margin-bottom: 8px; }
+.v25-alert-subject-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.v25-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.v25-dir-pill.is-negative {
+  background: var(--t-alert-bg);
+  color: var(--t-alert-ink);
+  border: 1px solid var(--t-alert-border);
+}
+.v25-dir-pill.is-positive {
+  background: var(--t-ok-bg);
+  color: var(--t-ok-ink);
+  border: 1px solid rgba(74, 200, 128, 0.28);
+}
+.v25-dir-pill.is-neutral {
+  background: var(--t-warn-bg);
+  color: var(--t-warn-ink);
+  border: 1px solid var(--t-warn-border);
+}
+.v25-dir-inline { font-weight: 650; }
+.v25-dir-inline.is-negative { color: var(--t-alert-ink); }
+.v25-dir-inline.is-positive { color: var(--t-ok-ink); }
+.v25-dir-inline.is-neutral { color: var(--t-warn-ink); }
+
+.v25-source-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--t-inner-subtle);
+  border: 1px solid var(--t-inner-border);
+  color: var(--t-ink-3);
+  white-space: nowrap;
+}
+.v25-source-pill.is-ai {
+  background: var(--t-ai-bg);
+  border-color: var(--t-ai-border);
+  color: var(--t-accent-text);
+  font-weight: 550;
+}
+.v25-radar-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0 8px;
+}
+.v25-radar-filters .v7-btn {
+  min-height: 36px !important;
+  padding: 5px 14px !important;
+  font-size: 14px !important;
+  border-radius: 999px !important;
+}
+.v25-alert-explain {
+  color: var(--t-ink-2) !important;
+  font-size: 13.5px !important;
+  line-height: 1.6 !important;
+}
+.v25-tl-ai-note {
+  background: var(--t-ai-bg);
+  border: 1px solid var(--t-ai-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 8px 0 10px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--t-ink);
+}
+.v25-tl-ai-note span { color: var(--t-ink-2); }
 .v25-radar-header {
   display: flex;
   align-items: center;

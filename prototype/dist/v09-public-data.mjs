@@ -11,6 +11,7 @@ export function publicDataUrl(path){
  return PUBLIC_DATA_BASE+path;
 }
 const dated=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+const validTurningPoint=tp=>tp==null||(typeof tp==='object'&&!Array.isArray(tp)&&['high','medium','none'].includes(tp.level)&&(tp.level==='none'||(['negative','positive','neutral'].includes(tp.direction)&&typeof tp.label==='string'&&typeof tp.summary==='string'&&tp.summary.length<=120&&(tp.impact==null||typeof tp.impact==='string')&&(tp.subject==null||typeof tp.subject==='string'))));
 export function validatePublicData(path,value){
  if(!value||typeof value!=='object')throw Error('公开资料格式无效');
  if(path.startsWith('v11/observations/')||path.startsWith('v12/factors/')){
@@ -32,7 +33,7 @@ export function validatePublicData(path,value){
  }else if(path==='v09/market-daily.json'){
   if(!Array.isArray(value.boards)||!Array.isArray(value.valuations)||value.boards.some(x=>!/^BK\d+$/.test(x.id)||!dated(x.asOf))||value.valuations.some(x=>!x.indexCode||!dated(x.asOf)))throw Error('市场资料格式无效');
  }else{
-  if(!Array.isArray(value.events)||value.events.length>100000||new Set(value.events.map(x=>x.id)).size!==value.events.length||value.events.some(x=>!x.id||!x.title||!dated(x.date)||!safeUrl(x.url)||x.analysis&&(!Array.isArray(x.analysis.points)||x.analysis.points.length>5||x.analysis.points.some(p=>typeof p.text!=='string'||!Array.isArray(p.sourceIds)||p.sourceIds.some(id=>id!==x.id)))))throw Error('事件资料格式无效');
+  if(!Array.isArray(value.events)||value.events.length>100000||new Set(value.events.map(x=>x.id)).size!==value.events.length||value.events.some(x=>!x.id||!x.title||!dated(x.date)||!safeUrl(x.url)||!validTurningPoint(x.turningPoint)||x.analysis&&(!Array.isArray(x.analysis.points)||x.analysis.points.length>5||x.analysis.points.some(p=>typeof p.text!=='string'||!Array.isArray(p.sourceIds)||p.sourceIds.some(id=>id!==x.id)))))throw Error('事件资料格式无效');
  }
  return value;
 }

@@ -90,7 +90,7 @@ def prepare(root, destination, *, profile='full', revision='', api_origin=None):
         # (source files under prototype/dist/data are never modified).
         seed_copy=destination/'data/v11/forum-seed.json'
         if seed_copy.exists():seed_copy.unlink()
-        news_keep=('id','sourceRecordId','entityCode','entityName','entityCodes','entities','title','summary','date','publishedAt','url','source','kind','topics','contentCoverage','analysis')
+        news_keep=('id','sourceRecordId','entityCode','entityName','entityCodes','entities','title','summary','date','publishedAt','url','source','kind','topics','contentCoverage','analysis','turningPoint')
         for p in (destination/'data/v12/news').rglob('*.json') if (destination/'data/v12/news').exists() else []:
             raw=json.loads(p.read_text())
             if isinstance(raw.get('objects'),dict):

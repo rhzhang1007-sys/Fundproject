@@ -86,6 +86,17 @@ def run(root,config,collect=False,as_of=None,fetch=None):
             sourceChecks=status['sources'],status='source-bounded',objectScope=dict(stocks=sum(k[0]=='stock' for k in index.entities),funds=sum(k[0]=='fund' for k in index.entities)),
             coverageNote='来源分页窗口内已取得事件；不是全市场零遗漏声明')
         u.write_json(dest/'v07/events.json',previous);status['newsReady']=True
+        if (config.get('newsLLM') or {}).get('enabled'):
+            try:
+                from tag_turning_points import tag_events
+                tag_report=tag_events(root,previous['events'],config,as_of=day)
+                status['newsTagging']=tag_report
+                if tag_report.get('tagged') or tag_report.get('cachedHits'):
+                    u.write_json(dest/'v07/events.json',previous)
+                progress('news-tagged',**{k:v for k,v in tag_report.items() if k in ('status','calls','tagged','turningPoints','dismissed','cachedHits')})
+            except (ValueError,RuntimeError,TimeoutError,OSError) as exc:
+                status['newsTagging']=dict(enabled=True,status='error',reason=str(exc))
+                progress('news-tagged',status='error',reason=str(exc))
         progress('news-saved',activeEvents=len(previous['events']))
     if config.get('marketDaily',{}).get('enabled') and not fatal:
         market=config['marketDaily'];snapshot=u.load(dest/'v09/market-daily.json',{'boards':[],'valuations':[]});fresh_boards=[]
