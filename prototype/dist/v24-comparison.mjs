@@ -1,21 +1,20 @@
 import {checkedNav,feeParts} from './v14-compute.mjs';
 import {pathExperience,rollingExperience,percentile} from './v16-compute.mjs';
-import {createDataFetcher} from './data-source.mjs';
-import {PUBLIC_DATA_BASE,isRemoteBlocked,markRemoteFailed,markRemoteOk} from './v09-public-data.mjs';
-export const COMPARISON_METHOD='same-type-common-window-v24-2026-11-27';
+export const COMPARISON_METHOD='same-type-common-nav-end-v24-2026-12-27';
 export const productFamily=p=>/联接/.test(p.name||'')?'联接':/ETF/.test(p.name||'')?'ETF':'其他';
 export function comparisonWindows(calendar,asOf=calendar.at(-1)){
- const end=new Date(asOf+'T00:00:00Z');end.setUTCFullYear(end.getUTCFullYear()-3);const from=end.toISOString().slice(0,10),valid=calendar.filter(d=>d<=asOf);
+ const valid=calendar.filter(d=>d<=asOf);
+ const end=new Date((valid.at(-1)||asOf)+'T00:00:00Z');end.setUTCFullYear(end.getUTCFullYear()-3);const from=end.toISOString().slice(0,10);
  return {year:{label:'近252交易日',dates:valid.slice(-253)},long:{label:'近三年',dates:valid.filter(d=>d>=from)}};
 }
-export function comparisonEntry(profile,adjusted,manifest){
+export function comparisonEntry(profile,adjusted,manifest,periods=comparisonWindows(manifest.calendar,manifest.asOf)){
  const c=checkedNav(adjusted,profile,manifest.calendar,manifest.asOf),map=new Map(c.ready?c.points:[]),windows={};
- for(const [key,w] of Object.entries(comparisonWindows(manifest.calendar,manifest.asOf))){
+ for(const [key,w] of Object.entries(periods)){
   const dates=w.dates;if(!c.ready||dates.length<201||(key==='year'&&dates.length!==253)||dates.some(d=>!map.has(d))){windows[key]=null;continue;}
   const points=dates.map(d=>[d,map.get(d)]),s=pathExperience(points),rolling=rollingExperience(points,[63])[0];
   windows[key]={totalReturn:s.totalReturn,annualVol:s.annualVol,maxDrawdown:s.maxDrawdown,ulcer:s.ulcer,underwaterShare:s.underwaterShare,win63:rolling.ready?rolling.winShare:null};
  }
- return {code:profile.code,name:profile.name,type:profile.type||'',family:productFamily(profile),indexCode:profile.trackingIndex?.code||'',indexName:profile.trackingIndex?.name||'',fee:feeParts(profile).two,windows};
+ return {code:profile.code,name:profile.name,navThrough:c.ready?c.to:null,unavailable:c.ready?null:c.reason,type:profile.type||'',family:productFamily(profile),indexCode:profile.trackingIndex?.code||'',indexName:profile.trackingIndex?.name||'',fee:feeParts(profile).two,windows};
 }
 export function comparisonGroup(catalogue,code,ui={},similar=[]){
  const target=catalogue?.funds?.[code];if(!target)return null;
@@ -32,8 +31,35 @@ export function comparisonGroup(catalogue,code,ui={},similar=[]){
  return {target:current,rows,statistics,scope,period,window:catalogue.windows[period],asOf:catalogue.asOf,comparisonCount:rows.length-1,complete:rows.filter(x=>x.ready).length,page,pages,filteredCount:filtered.length,visible:[current,...filtered.slice(page*25,(page+1)*25)],method:catalogue.method};
 }
 export function createComparisonStore(fetcher=fetch){
- const fetchJSON=createDataFetcher({fetcher}),useCircuit=fetcher===fetch;let pending;
- const valid=x=>x?.schemaVersion===1&&x.method===COMPARISON_METHOD&&typeof x.version==='string'&&x.funds&&x.windows?.year?.from&&x.windows?.long?.from&&Object.entries(x.funds).every(([code,f])=>f.code===code);
- async function read(url,timeout=25000){const isRemote=url.startsWith('http');const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),timeout);try{const r=await fetchJSON(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal});if(!r.ok)throw Error('同类对比资料正在更新');const d=await r.json();if(!valid(d))throw Error('同类对比资料格式待更新');if(useCircuit&&isRemote)markRemoteOk();return d;}catch(e){if(useCircuit&&isRemote&&(!e||e.name==='AbortError'||e instanceof TypeError))markRemoteFailed(Date.now(),e?.name==='AbortError');throw e;}finally{clearTimeout(timer);}}
- return {load(){return pending??=(async()=>{const localP=read('./data/v24/peer-comparisons.json',25000);if(useCircuit&&isRemoteBlocked())return await localP;const remoteP=read(PUBLIC_DATA_BASE+'v24/peer-comparisons.json',useCircuit?3000:25000);const [a,b]=await Promise.allSettled([localP,remoteP]),local=a.status==='fulfilled'?a.value:null,remote=b.status==='fulfilled'?b.value:null;if(remote&&(!local||remote.asOf>=local.asOf&&Object.keys(remote.funds).length>=Object.keys(local.funds).length))return remote;if(local)return local;if(remote)return remote;throw Error('同类对比资料暂未读到，请重新读取');})().catch(e=>{pending=null;throw e;});},reset(){pending=null;}};
+ const cache=new Map();
+ async function read(path,version,source){
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),30000);
+  try{
+   const r=await fetcher(path,{credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal,cache:version?'default':'no-cache'});
+   if(!r.ok)throw Error('同类对比资料暂未读到，请重新读取');
+   const d=await r.json();
+   if(d?.schemaVersion!==1||d.method!==COMPARISON_METHOD||!d.funds||!d.windows?.year?.from||!d.windows?.long?.from||
+      typeof d.version!=='string'||(version&&d.version!==version)||(source&&d.sourceVersion!==source)||
+      !Object.entries(d.funds).every(([code,f])=>f?.code===code))throw Error('对比数据版本已变化，请刷新页面。');
+   if(!Object.values(d.funds).some(x=>Number.isFinite(x.windows?.year?.totalReturn)))throw Error('缺少完整的共同净值区间，暂时无法排名。');
+   return d;
+  }catch(e){
+   if(e.name==='AbortError'||e instanceof TypeError)throw Error('同类数据读取超时或连接中断，请重新读取。');
+   throw e;
+  }finally{clearTimeout(timer);}
+ }
+ function load(version=null,source=null){
+  const key=(version||'all')+':'+(source||'');
+  if(!cache.has(key)){
+   const path=version?'./data/v24/initial-'+version+'.json':'./data/v24/peer-comparisons.json';
+   const task=read(path,version,source).catch(e=>{
+    if(cache.get(key)===task)cache.delete(key);
+    if(version)return load(null,source);
+    throw e;
+   });
+   cache.set(key,task);
+  }
+  return cache.get(key);
+ }
+ return {load,reset(){cache.clear();}};
 }

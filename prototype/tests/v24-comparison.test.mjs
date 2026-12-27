@@ -27,3 +27,22 @@ test('group table stays bounded, exposes all-category controls and escapes sourc
  const c=catalogue();c.funds['000000'].name='<img src=x>';const a={fund:{id:'fund000000',code:'000000',name:'目标基金',study:{peers:[]}},funds:[{id:'fund000000',code:'000000',name:'目标基金'}]},html=peerGroupView(a,{comparisonCatalogue:c});
  assert.match(html,/同类型全部/);assert.match(html,/60个份额/);assert.match(html,/其他同类中位数/);assert.match(html,/&lt;img/);assert.ok(!html.includes('<img'));assert.ok((html.match(/深入对比/g)||[]).length<=25);assert.ok(!html.includes('NaN'));
 });
+
+import {commonEnd} from '../build-peer-comparison.mjs';
+test('calendar ahead of NAV: a lone newer fund cannot move the shared endpoint',()=>{
+ const dates=Array.from({length:280},(_,i)=>new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10));
+ const ranges=[{type:'A',from:dates[0],to:dates[269]},{type:'A',from:dates[0],to:dates[279]},{type:'B',from:dates[0],to:dates[279]}];
+ const to=commonEnd(dates,dates.at(-1),ranges);
+ assert.equal(to,dates[269]);
+ assert.equal(comparisonWindows(dates,to).year.dates.at(-1),to);
+ assert.equal(commonEnd(dates,dates[261],ranges),dates[261]);
+ assert.throws(()=>commonEnd(dates,dates.at(-1),ranges.slice(1)),/No complete shared/);
+});
+test('an empty catalogue cannot silently replace metrics and retry works',async()=>{
+ const good=catalogue(),empty=structuredClone(good);
+ for(const row of Object.values(empty.funds))row.windows={year:null,long:null};
+ let calls=0;
+ const store=createComparisonStore(async url=>{assert.ok(url.startsWith('./data/v24/'));const value=calls++?good:empty;return {ok:true,json:async()=>value};});
+ await assert.rejects(store.load(),/完整/);
+ assert.equal((await store.load()).version,good.version);
+});

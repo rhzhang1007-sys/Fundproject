@@ -68,14 +68,20 @@ function pairTable(a){
 function peers(a,ui){
  const mode=ui.peerView||'group',switcher='<div class="v15-segments v24-peer-mode" aria-label="基金对比方式">'+btn('peer-view','整体对比','group',mode==='group')+btn('peer-view','两只详比','pair',mode==='pair')+'</div>';
  if(mode==='group')return switcher+peerGroupView(a,ui);
- return switcher+peerPair(a);
+ return switcher+peerPair(a,ui);
 }
-function peerPair(a){
- return peerChoice(a)+(a.pair?.ready?captureChart(a)+pairTable(a)+sentence('结合上涨和下跌两方面理解差异','对照<strong>股票重叠、涨跌参与率、回撤压力和费用</strong>。上涨参与较少、下跌幅度也较小的基金，体现了更平缓的历史路径；继续结合相同持有期限，查看这种特点怎样影响持有过程。'):'')+
+function missingPeer(a,ui){
+ if(ui?.peerReadError)return empty(ui.peerReadError,btn('retry-peer','重新读取'));
+ if(!a.selectedPeer)return empty('该基金暂未匹配到相似持仓的对照基金。');
+ if(!a.peer)return empty('正在读取对照基金的净值与持仓…');
+ return empty(a.pair?.reason||'这两只基金缺少可比较的共同区间。');
+}
+function peerPair(a,ui){
+ return peerChoice(a)+(a.pair?.ready?captureChart(a)+pairTable(a)+sentence('结合上涨和下跌两方面理解差异','对照<strong>股票重叠、涨跌参与率、回撤压力和费用</strong>。上涨参与较少、下跌幅度也较小的基金，体现了更平缓的历史路径；继续结合相同持有期限，查看这种特点怎样影响持有过程。'):missingPeer(a,ui))+
  formula('对照优先同指数、同产品形式；其次为同期已披露股票重叠≥10%、近252个共同日收益相关系数≥0.65的同类型基金。排除同一管理人下全称相同的份额重复。门槛是用于建立研究样本的固定筛选值，不是经过寻优的行业分类。上涨/下跌参与率取对照基金上涨/下跌月份中两者月收益几何均值之比，至少各6个月，未结束月份不纳入。对照均在同一可用区间重算，净值收益已扣持续费用。');
 }
-function costs(a){
- const f=a.fund;if(!a.peer||!a.pair?.ready)return peerChoice(a)+empty('选择对照基金后比较费用与走势差异');
+function costs(a,ui){
+ const f=a.fund;if(!a.peer||!a.pair?.ready)return peerChoice(a)+missingPeer(a,ui);
  const x=feeParts(f.profile),y=feeParts(a.peer.profile),total=x.total!==null&&y.total!==null,fa=total?x.total:x.two,fb=total?y.total:y.two,pc=a.pair,before=a.scenarioBase||a.risk,after=a.replacement;
  return peerChoice(a)+band([['本基金年费率',p(fa)],['对照基金年费率',p(fb)],['年费率差',signed(fa!==null&&fb!==null?fa-fb:null),total?'管理＋托管＋销售服务':'管理＋托管']])+sentence('便宜多少，与走势改变多少一起看','两者共同区间的日收益相关系数为<strong>'+h(pc.correlation?.toFixed(3)||'—')+'</strong>，收益差的年化波动为<strong>'+p(pc.trackingError)+'</strong>。相同费率差，可能对应不同的结构变化。')+
  pairTable(a)+(after?.ready&&before.ready?'<h3 class="v16-subtitle">同权重历史结构对照</h3><p class="v15-scope-line">其他基金和资金权重保持一致 · '+before.from+' 至 '+before.to+'</p>'+table(['组合指标','原组合','对照结构'],[['年化波动',before.risk.annualVol,after.risk.annualVol],['最差5%日均收益',-before.tail.value,-after.tail.value],['最大回撤',before.experience.maxDrawdown,after.experience.maxDrawdown]].map(x=>tr([x[0],p(x[1]),p(x[2])]))):'')+
@@ -87,12 +93,12 @@ function changes(a){
  '<details class="v15-more"><summary>经理与产品背景</summary><p>'+managers.map(x=>h(x.name)).join('、')+'</p>'+(f.managerChanges||[]).map(x=>'<p>'+h(x.date)+' · '+h(x.title)+'</p>').join('')+'</details>'+
  formula('只对照两期同类型披露：季度与季度、半年/年度详细披露与同类详细披露。各取前K只，K不超过10且不超过任一期已收录行数；留存率=两期共同在列股票数/K。进入或离开前列不等于建仓或清仓，缺席一期的权重留空。经理变更仅保留为背景，不从前后业绩直接归因。');
 }
-function dataDetails(a,data){return '<details class="v15-more v16-data"><summary>资料日期与计算依据</summary><p>分析截至 '+a.asOf+' · 数据版本 '+h(data.manifest.version)+'</p>'+table(['基金','连续净值','历史区间','详细持仓'],a.funds.map(f=>{const ps=f.detailPeriods||[],best=ps.filter(p=>/-06-30$|-12-31$/.test(p.asOf)).sort((a,b)=>b.asOf.localeCompare(a.asOf))[0];return tr([h(f.name),f.checked.ready?f.checked.n+'个日收益':h(f.checked.reason),f.checked.ready?f.checked.from+' 至 '+f.checked.to:'—',best?best.rows.length+'只 · '+best.asOf:'—']);}))+'<div class="v7-actions">'+btn('v7-reload','更新资料')+'</div></details>';}
+function dataDetails(a,data){return '<details class="v15-more v16-data"><summary>资料日期与计算依据</summary><p>数据版本日期 '+a.asOf+' · 数据版本 '+h(data.manifest.version)+'</p>'+table(['基金','连续净值','历史区间','详细持仓'],a.funds.map(f=>{const ps=f.detailPeriods||[],best=ps.filter(p=>/-06-30$|-12-31$/.test(p.asOf)).sort((a,b)=>b.asOf.localeCompare(a.asOf))[0];return tr([h(f.name),f.checked.ready?f.checked.n+'个日收益':h(f.checked.reason),f.checked.ready?f.checked.from+' 至 '+f.checked.to:'—',best?best.rows.length+'只 · '+best.asOf:'—']);}))+'<div class="v7-actions">'+btn('v7-reload','更新资料')+'</div></details>';}
 function ai(ui,module){return '<section class="v15-ai-panel '+(ui.analysisAIOpen?'':'is-collapsed')+'" id="analysis-ai" aria-label="AI解读"><div class="v15-ai-panel-head">'+icon('spark')+'<h2>AI解读</h2><span>'+h(module[1])+'</span></div><form id="v15-analysis-ai-form"><div class="v15-ai-presets">'+btn('analysis-preset','解释当前模块','analysis_module')+btn('analysis-preset','理解组合角色','analysis_overview')+btn('analysis-preset','比较相似基金','analysis_cost')+btn('analysis-preset','理解持有体验','analysis_history')+'</div><label class="v15-question"><input name="question" maxlength="2000" placeholder="写下你想理解的问题" value="'+h(ui.analysisQuestion||'')+'" aria-label="持仓分析提问"><button type="submit" class="v15-send" aria-label="发送分析问题">'+icon('arrow')+'</button></label></form><div class="v15-ai-status" data-ai-scope="analysis" aria-live="polite"></div></section>';}
 export function renderAnalysisV16(model,bounds,data,ui={}){
  const module=moduleById(ui.analysisModule),head='<div class="v15-pagehead"><div><h1>持仓分析</h1><span>我的持仓 · '+model.funds.length+'只基金 · '+money(model.total)+'</span></div><div class="v16-head-actions"><button type="button" class="v15-primary" data-act="toggle-analysis-ai">'+icon('spark')+'AI解读</button></div></div>',dir=directory(module[0]);
  if(!model.funds.length)return head+dir+empty('添加基金和金额，开始理解组合。',btn('edit-holdings','添加持仓'));
  if(!data?.manifest)return head+dir+empty(ui.analysisError||'正在读取净值与持仓资料…',ui.analysisError?btn('v7-reload','重新读取'):'');
- const a=researchAnalysis(model,data,ui),views={overlap:()=>overlapView(a,ui),diversification:()=>diversification(a),managers:()=>roles(a),risk:()=>risks(a),drawdown:()=>drawdowns(a,ui),experience:()=>experience(a,ui),peers:()=>peers(a,ui),fees:()=>costs(a),changes:()=>changes(a)};
+ const a=researchAnalysis(model,data,ui),views={overlap:()=>overlapView(a,ui),diversification:()=>diversification(a),managers:()=>roles(a),risk:()=>risks(a),drawdown:()=>drawdowns(a,ui),experience:()=>experience(a,ui),peers:()=>peers(a,ui),fees:()=>costs(a,ui),changes:()=>changes(a)};
  return head+dir+ai(ui,module)+'<section class="v15-detail" id="analysis-detail" aria-label="'+h(module[1])+'"><header class="v15-workspace-head"><div>'+icon(module[2])+'<h2>'+h(module[1])+'</h2></div><button class="v15-text-link" type="button" data-act="analysis-directory">分析目录 '+icon('arrow')+'</button></header>'+views[module[0]]()+dataDetails(a,data)+'</section>';
 }

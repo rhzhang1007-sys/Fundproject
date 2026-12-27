@@ -297,9 +297,9 @@ const metric=(name,value)=>`<div class="v8-metric"><span>${name}</span><strong>$
 const formula=text=>`<details class="v8-formula"><summary>公式</summary><p>${h(text)}</p></details>`;
 let analysisRequest=0;
 async function ensureAnalysisData(force=false){
- const codes=analysisModel().funds.map(f=>f.code),wanted=S.analysisFund.replace(/^fund/,''),compare=['peers','fees'].includes(S.analysisModule),key=[codes.join('|'),wanted,S.analysisPeer,compare].join(':');if(!codes.length)return;
+ const codes=analysisModel().funds.map(f=>f.code),wanted=S.analysisFund.replace(/^fund/,''),compare=S.analysisModule==='fees'||(S.analysisModule==='peers'&&S.peerView==='pair'),key=[codes.join('|'),wanted,S.analysisPeer,compare].join(':');if(!codes.length)return;
  if(force){if(!D.v7Retryable)v7Store.reset();D.v7Key=null;}if(D.v7Key===key)return;const request=++analysisRequest;D.v7Key=key;D.v7=null;D.v7Error=null;
- D.v7Retryable=false;
+ D.v7Retryable=false;S.peerReadError='';
  if(force&&S.view==='analysis')render();
  try{
   const data=await v7Store.load([...new Set(codes)]);
@@ -316,15 +316,25 @@ async function ensureAnalysisData(force=false){
   if(S.view==='analysis')render();
  }catch(e){
   if(request!==analysisRequest)return;
-  if(D.v7){if(S.view==='analysis')toast('对照基金暂未加载，持仓分析仍可查看。');return;}
+  if(D.v7){S.peerReadError='对照基金资料未读到，请重新读取。';if(S.view==='analysis')render();return;}
   D.v7Retryable=e.name==='AbortError'||e instanceof TypeError;
   D.v7Error=e.name==='AbortError'?'净值或持仓资料读取超时，请重新读取。':e instanceof TypeError?'网络连接中断，请重新读取。':e.message;
   if(S.view==='analysis')render();
  }
 }
 let comparisonLoading=false,comparisonSearchTimer;
-async function ensureComparisonData(){if(D.comparisons||comparisonLoading||D.comparisonError)return;comparisonLoading=true;try{D.comparisons=await comparisonStore.load();}catch(e){D.comparisonError=e.message;}finally{comparisonLoading=false;if(S.view==='analysis'&&S.analysisModule==='peers')render();}}
-function viewAnalysis(){const m=analysisModel();if(S.analysisModule==='peers')ensureComparisonData();if(m.funds.length)ensureAnalysisData();return renderAnalysisV16(m,S.bounds,D.v7,{...S,comparisonCatalogue:D.comparisons,comparisonError:D.comparisonError,analysisError:D.v7Error,analysisQuestion:S.aiQuestions.analysis||''});}
+async function ensureComparisonData(){
+ const codes=analysisModel().funds.map(f=>f.code);
+ if(!codes.length||comparisonLoading||D.comparisonError)return;
+ if(D.comparisons&&(!D.comparisons.targetCodes||codes.every(c=>D.comparisons.targetCodes.includes(c))))return;
+ comparisonLoading=true;D.comparisons=null;
+ try{
+  const version=codes.every(c=>start?.objects['fund'+c])?start?.comparisonVersion:null;
+  D.comparisons=await comparisonStore.load(version,start?.analysis?.manifest?.version);
+ }catch(e){D.comparisonError=e.message;}
+ finally{comparisonLoading=false;if(S.view==='analysis'&&S.analysisModule==='peers')render();}
+}
+function viewAnalysis(){const m=analysisModel();if(S.analysisModule==='peers'&&S.peerView!=='pair')ensureComparisonData();if(m.funds.length)ensureAnalysisData();return renderAnalysisV16(m,S.bounds,D.v7,{...S,comparisonCatalogue:D.comparisons,comparisonError:D.comparisonError,analysisError:D.v7Error,analysisQuestion:S.aiQuestions.analysis||''});}
 function objectList(mode){const m=model(),held=mode==='fund'?m.funds:m.companies;const extra=S.view==='discussion'?D.discussionOptions[mode]:D.timelineOptions[mode];return [...new Map([...held,...extra].map(x=>[x.id,x])).values()];}
 function objectModel(id){return selectionModel(model(),D.funds,id);}
 function timelineModel(){return objectModel(S.timelineId);}
@@ -393,7 +403,8 @@ async function onClick(e){if(e.target.closest('#v7-nav a[href="#holdings"],#v25-
  if(act==='timeline-alerts'){S.timelineAlertsOnly=!S.timelineAlertsOnly;S.newsPage=0;return render();}
  if(act==='guide-section'){e.preventDefault();return document.getElementById('guide-'+id)?.scrollIntoView({behavior:'smooth'});}
  if(act==='guide-analysis'){S.analysisModule=id;return location.hash='analysis';}
- if(act==='analysis-peer'){S.peerView='pair';S.analysisPeer=id;return ensureAnalysisData();}
+ if(act==='analysis-peer'){S.peerView='pair';S.analysisPeer=id;return render();}
+ if(act==='retry-peer'){D.v7Key=null;return render();}
  if(act==='peer-view'){S.peerView=id;return render();}
  if(act==='peer-scope'){S.peerScope=id;S.peerPage=0;return render();}
  if(act==='peer-page'){S.peerPage=Number(id);return render();}

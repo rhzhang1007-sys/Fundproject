@@ -92,6 +92,22 @@ process.stdout.write(JSON.stringify([...alerts.values()]));"""
     budget-=len(index)
     if events:
         (data/'start-news.json').write_text(json.dumps(list(events.values()),ensure_ascii=False,separators=(',',':')))
+    # Keep the complete ranking universe for each starting fund. The small
+    # catalogue is only used when every holding is one of these codes.
+    peers={x['code'] for row in analysis['research']['funds'].values() for x in row.get('peers',[])}
+    comparison=read('v24/peer-comparisons')
+    if comparison['sourceVersion']!=manifest['version']:raise ValueError('Mismatched comparison release')
+    rows=comparison['funds']
+    targets=[rows[code] for code in codes if code in rows]
+    types={x['type'] for x in targets if x.get('type')}
+    indices={x['indexCode'] for x in targets if x.get('indexCode')}
+    included={code:row for code,row in rows.items() if code in codes or code in peers or
+              row.get('type') in types or row.get('indexCode') in indices}
+    reduced={**comparison,'funds':included,'targetCodes':sorted(codes)}
+    compact=data/'v24'/('initial-'+comparison['version']+'.json')
+    compact.write_text(json.dumps(reduced,ensure_ascii=False,separators=(',',':'),allow_nan=False))
+    budget-=compact.stat().st_size
+    peer_shards={code[-2:] for code in peers}
     # Optional compact same-origin packs for other portfolios. Never evict public
     # data or exceed the release budget. Older browsers retain the original loader.
     available={'home':[],'analysis':[]}
@@ -99,7 +115,7 @@ process.stdout.write(JSON.stringify([...alerts.values()]));"""
         if budget<=0:break
         folder=data/'quick'/kind
         folder.mkdir(parents=True,exist_ok=True)
-        for file in sorted((data/'v14/funds').glob('[0-9][0-9].json')):
+        for file in sorted((data/'v14/funds').glob('[0-9][0-9].json'),key=lambda f:(f.stem not in peer_shards,f.stem)):
             if budget<1000:break
             k=file.stem
             if kind=='home':
@@ -132,7 +148,7 @@ process.stdout.write(JSON.stringify([...alerts.values()]));"""
                 (folder/(part+'.bin')).write_bytes(packed)
                 available[kind].append(part)
     print('Compact packs', {k:len(v) for k,v in available.items()})
-    seed=dict(revision=revision,quick=available,objects=objects,files=files,analysis=analysis,events=candidates,
+    seed=dict(revision=revision,comparisonVersion=comparison['version'],quick=available,objects=objects,files=files,analysis=analysis,events=candidates,
               checked=max(checked,default=None))
     # Keep data inert even if a public headline contains HTML or a closing script tag.
     encoded=json.dumps(seed,ensure_ascii=False,separators=(',',':'),allow_nan=False).replace('<',r'\u003c')
