@@ -148,6 +148,8 @@ def prepare(root, destination, *, profile='full', revision='', api_origin=None):
             ist=destination/'data/v17/initial-streams.json'
             ist.parent.mkdir(parents=True,exist_ok=True)
             ist.write_text(json.dumps({'schemaVersion':1,'records':fresh_streams[:80]},ensure_ascii=False,separators=(',',':')))
+        from fast_start import build_start
+        build_start(destination,initial_codes,revision,budget=max(0,932_000_000-size))
         files=[p for p in destination.rglob('*') if p.is_file()];size=sum(p.stat().st_size for p in files)
         omitted=[]
         for p in (source/'data').rglob('*.json'):

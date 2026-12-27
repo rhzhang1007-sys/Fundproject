@@ -9,7 +9,7 @@ import {createGraph} from './v08-graph.mjs';
 import {createLibrary} from './v08-library.mjs';
 import {requestAI,postMaterials,uniquePosts} from './v08-ai.mjs';
 import {loadPublicData,mergePosts} from './v09-public-data.mjs';
-import {createObjectStore,profileMarkup,profileSources,objectIdentity,objectShard} from './v10-objects.mjs';
+import {validateRelations,createObjectStore,profileMarkup,profileSources,objectIdentity,objectShard} from './v10-objects.mjs';
 import {validateTargets} from './v13-analysis.mjs';
 import {renderAnalysisV16} from './v16-analysis.mjs';
 import {researchMaterials,selectResearchMaterials,moduleById} from './v16-analysis-model.mjs';
@@ -24,7 +24,27 @@ import {analyzeEvents,eventBody} from './v15-news.mjs';
 import {createV7Store} from './v14-store.mjs';
 import {createComparisonStore} from './v24-comparison.mjs';
 import {portfolioAlerts,classifyEventAlert,isPrimaryEntityForEvent,directionLabel} from './v25-alerts.mjs';
-const objectStore=createObjectStore(),v7Store=createV7Store(),comparisonStore=createComparisonStore();
+const startNode=document.getElementById('public-start');
+const start=startNode?JSON.parse(startNode.textContent):null;
+startNode?.remove();
+const quickCache=new Map();
+async function quick(kind,code){
+ const part=code.slice(-3);
+ if(!start?.quick?.[kind]?.includes(part)||!globalThis.DecompressionStream||location.protocol==='file:')return;
+ const path='./data/quick/'+kind+'/'+part+'.bin';
+ if(!quickCache.has(path))quickCache.set(path,(async()=>{
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);
+  try{
+   const response=await fetch(path,{signal:ctl.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+   if(!response.ok||!response.body)throw Error('Missing compact data');
+   const file=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
+   if(file.revision!==start.revision)throw Error('Stale compact data');
+   return file.rows;
+  }finally{clearTimeout(timer);}
+ })().catch(()=>{quickCache.delete(path);return {};}));
+ return (await quickCache.get(path))[code];
+}
+const objectStore=createObjectStore(),v7Store=createV7Store(fetch,start?.analysis,code=>quick('analysis',code)),comparisonStore=createComparisonStore();
 const objectCards=new Map();
 const objectResources=new Map(),objectJobs=new Map();
 const objectActivities=new Map();
@@ -38,7 +58,7 @@ const btn=(act,label,id='',cls='v7-btn')=>`<button type="button" class="${cls}" 
 const ext=(url,label)=>safeUrl(url)?`<a class="v7-link" href="${h(safeUrl(url))}" target="_blank" rel="noopener noreferrer">${h(label)}</a>`:'';
 const opts=(list,value)=>list.map(([id,name])=>`<option value="${h(id)}" ${id===value?'selected':''}>${h(name)}</option>`).join('');
 const NAV=[['holdings','我的持仓','layers'],['analysis','持仓分析','chart'],['news','事件时间轴','calendar'],['sources','公共资料库','file'],['discussion','帖子与评论','message'],['library','我的资料库','folder'],['settings','设置','gear']];
-function startingAccount(){try{return initializeHoldings(localStorage);}catch{return read('zhijian-holdings-v08',{items:[]});}}
+function startingAccount(){try{return initializeHoldings(localStorage);}catch{return read('zhijian-holdings-v08',initializeHoldings({getItem:()=>null,setItem:()=>{}}));}}
 const S={view:'holdings',account:startingAccount(),cfg:read('zhijian-v07-cfg',{url:'',key:'',model:''}),focus:'portfolio',detail:'portfolio',analysis:'portfolio',analysisFund:'',timelineScope:'related',timelineAlertsOnly:false,alertFilter:'all',readAlerts:new Set(Array.isArray(read('zhijian-read-alerts-v25',[]))?read('zhijian-read-alerts-v25',[]):[]),goal:read('zhijian-targets-v13',null),sourcePage:0,newsPage:0,forumDay:new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),timelineMode:'fund',timelineId:'',timelineSearch:'',older:false,sourceId:'',sourceQuery:'',discussionId:'',discussionSearch:'',bounds:read('zhijian-boundaries-v08',{fund:null,company:null,loss:null}),selected:new Set(),forumSelected:new Set(),ai:null,aiQuestions:{},analysisModule:'overlap',overlapMode:'portfolio',overlapA:'',overlapB:'',historyScope:'portfolio',analysisAIOpen:false,analysisPeer:''};
 function currentTheme(){return document.documentElement.dataset.theme==='dark'?'dark':'light';}
 function setTheme(next){const mode=next==='dark'?'dark':'light';document.documentElement.dataset.theme=mode;try{localStorage.setItem('zhijian-theme-v25',mode);}catch{}const btnEl=$('#v25-theme-toggle');if(btnEl)btnEl.title=mode==='dark'?'切换浅色主题':'切换深色主题';}
@@ -53,13 +73,68 @@ S.cfg.mode??=(S.cfg.url&&S.cfg.key&&S.cfg.model?'custom':'shared');
 let readingBatch=read('zhijian-forum-reading-v20',null),readerPoll=0;
 let L1,graph,library,aiJobs,editingRows=[],addingFund=null,loadingSearch=0;
 D.sourceOptions=[];D.discussionOptions={fund:[],company:[]};
-async function ensureObject(id){if(!id)return null;if(objectCards.has(id))return objectCards.get(id);if(!objectJobs.has(id))objectJobs.set(id,(async()=>{const {kind,code}=objectIdentity(id);if(kind==='fund'){const [card,relation,resources,observations,dailyFactors,extra]=await Promise.all([objectStore.card(id).catch(()=>null),objectStore.relations(code).catch(()=>null),objectStore.resources(id).catch(()=>[]),objectStore.observations(code).catch(()=>null),objectStore.factors(code).catch(()=>null),get('data/v13/funds/'+objectShard(code)+'.json',{funds:{}}).catch(()=>({funds:{}}))]);if(!card&&!relation)throw Error('资料暂时无法读取');const profile=card||{id,kind:'fund',code,name:S.account.items?.find(x=>x.code===code)?.name||code,type:''};if((profile.name+' '+(profile.type||'')).includes('联接'))profile.referencedTarget=await objectStore.target(code).catch(()=>null);profile.holdingExtra=extra?.funds?.[code];profile.dailyFactors=dailyFactors;for(const r of resources)if(r.navObservation&&observations){r.navObservation=observations;r.period=observations?.snapshot?.date||r.period;}let f=D.funds.find(f=>f.code===code);if(!f){f={id,code,name:profile.name,type:profile.type||'',holdings:[],disclosure:null};D.funds.push(f);}Object.assign(f,{profile,observations,manager:profile.managerCompany||f.manager,indexName:profile.trackingIndex?.name||f.indexName},relation||{});if(card)objectCards.set(id,profile);objectResources.set(id,resources);return profile;}const [card,resources]=await Promise.all([objectStore.card(id),objectStore.resources(id).catch(()=>[])]);const i=D.stocks.findIndex(x=>x.code===card.code);if(i<0)D.stocks.push(card);else D.stocks[i]={...D.stocks[i],...card};objectCards.set(id,card);objectResources.set(id,resources);return card;})().finally(()=>objectJobs.delete(id)));return objectJobs.get(id);}
+async function ensureObject(id){if(!id)return null;if(objectCards.has(id))return objectCards.get(id);if(!objectJobs.has(id))objectJobs.set(id,(async()=>{const {kind,code}=objectIdentity(id);if(kind==='fund'){const seed=start?.objects[id]||await quick('home',code);
+ const [card,relation,resources,observations,dailyFactors,extra]=seed?
+  [seed.card,validateRelations(seed.relation,code),seed.resources,seed.observations,seed.dailyFactors,{funds:{[code]:seed.extra}}]:
+  await Promise.all([objectStore.card(id).catch(()=>null),objectStore.relations(code).catch(()=>({loadFailed:true})),objectStore.resources(id).catch(()=>[]),objectStore.observations(code).catch(()=>null),objectStore.factors(code).catch(()=>null),get('data/v13/funds/'+objectShard(code)+'.json',{funds:{}}).catch(()=>({funds:{}}))]);if(!card&&(!relation||relation.loadFailed))throw Error('资料暂时无法读取');const profile=card||{id,kind:'fund',code,name:S.account.items?.find(x=>x.code===code)?.name||code,type:''};if((profile.name+' '+(profile.type||'')).includes('联接'))profile.referencedTarget=await objectStore.target(code).catch(()=>null);profile.holdingExtra=extra?.funds?.[code];profile.dailyFactors=dailyFactors;for(const r of resources)if(r.navObservation&&observations){r.navObservation=observations;r.period=observations?.snapshot?.date||r.period;}let f=D.funds.find(f=>f.code===code);if(!f){f={id,code,name:profile.name,type:profile.type||'',holdings:[],disclosure:null};D.funds.push(f);}Object.assign(f,{profile,loadFailed:false,observations,manager:profile.managerCompany||f.manager,indexName:profile.trackingIndex?.name||f.indexName},relation||{});if(card&&!relation?.loadFailed)objectCards.set(id,profile);objectResources.set(id,resources);return profile;}const [card,resources]=start?.objects[id]?[start.objects[id].card,start.objects[id].resources||[]]:await Promise.all([objectStore.card(id),objectStore.resources(id).catch(()=>[])]);const i=D.stocks.findIndex(x=>x.code===card.code);if(i<0)D.stocks.push(card);else D.stocks[i]={...D.stocks[i],...card};objectCards.set(id,card);objectResources.set(id,resources);return card;})().finally(()=>objectJobs.delete(id)));return objectJobs.get(id);}
 function applyActivity(id,data,latest){if(latest?.lastCheckedAt)D.eventUpdatedAt=[D.eventUpdatedAt,latest.lastCheckedAt].filter(Boolean).sort().at(-1);const prev=objectActivities.get(id)||{news:[],forum:{}},base=data?.objects?.[id]||prev,value={...base,news:[...new Map([...(prev.news||[]),...(data?.objects?.[id]?.news||[]),...(latest?.objects?.[id]?.news||[])].map(x=>[x.id,x])).values()],forum:data?.objects?.[id]?.forum||prev.forum||{}};objectActivities.set(id,value);D.events=[...new Map([...D.events,...(value.news||[])].map(x=>[x.id,x])).values()];const forum=value.forum||{};for(const key of ['records','metrics','claims']){D.forum[key]=[...(D.forum[key]||[]).filter(x=>x.objectId!==id),...(key==='records'?mergePosts((D.forum.records||[]).filter(x=>x.objectId===id),forum.records||[]):forum[key]||[])];}}
 const activityWatchers=new Map();
 function refreshActivityShard(path,local,id){const set=activityWatchers.get(path)||new Set();set.add(id);activityWatchers.set(path,set);if(activityRemote.has(path))return;activityRemote.add(path);loadPublicData(path,local,{timeout:2500}).then(merged=>{if(!merged||merged===local)return;activityFiles.set(path,Promise.resolve(merged));const isNews=path.startsWith('v12/news/');for(const oid of activityWatchers.get(path)||[])applyActivity(oid,isNews?null:merged,isNews?merged:null);if(['holdings','news','sources','discussion'].includes(S.view)&&!$('#v7-dialog').open&&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||''))render();}).catch(()=>{});}
 async function loadActivity(id){if(!id)return;const {kind,code}=objectIdentity(id),shard=objectShard(code),path=`v10/activity/${kind}s/${shard}.json`,newsPath=`v12/news/${kind}s/${shard}.json`;if(!activityFiles.has(path))activityFiles.set(path,get('data/'+path,{objects:{}}));if(!activityFiles.has(newsPath))activityFiles.set(newsPath,get('data/'+newsPath,{objects:{}}));const [data,latest]=await Promise.all([activityFiles.get(path),activityFiles.get(newsPath)]);applyActivity(id,data,latest);refreshActivityShard(path,data,id);refreshActivityShard(newsPath,latest,id);}
 async function loadObjectStreams(id){if(!id)return;await ensureObject(id).catch(()=>{});const fund=D.funds.find(x=>x.id===id);await Promise.allSettled([id,...(fund?.holdings||[]).map(x=>'stock'+x.code)].map(loadActivity));}
-async function loadAccountObjects(){S.accountLoading=true;const results=await Promise.allSettled((S.account.items||[]).map(x=>ensureObject('fund'+x.code)));S.accountLoading=false;if(results.some(x=>x.status==='rejected'))toast('部分基金资料读取失败，请刷新重试');if(['holdings','analysis'].includes(S.view))render();ensureAnalysisData();await Promise.allSettled(model().funds.map(f=>loadObjectStreams(f.id)));await Promise.allSettled(model().companies.map(c=>ensureObject(c.id)));if(['holdings','analysis','news','sources','discussion'].includes(S.view))render();}
+let accountGeneration=0,streamsGeneration=-1;
+async function loadStreams(){
+ if(S.accountLoading||streamsGeneration===accountGeneration||location.protocol==='file:')return;
+ const generation=streamsGeneration=accountGeneration;
+ refreshPublicStreams().catch(()=>{});
+ if(start){
+  const news=await get('data/start-news.json',[]);
+  D.events=[...new Map([...D.events,...news].map(x=>[x.id,x])).values()];
+  if(['news','sources'].includes(S.view))render();
+ }
+ const m=model(),ids=[...new Set([...m.funds,...m.companies].map(x=>x.id))];
+ // Avoid flooding the connection with unrelated news and discussion shards.
+ async function worker(){
+  while(ids.length&&generation===accountGeneration){
+   const id=ids.shift();
+   await Promise.allSettled([loadActivity(id),ensureObject(id)]);
+  }
+ }
+ await Promise.all(Array.from({length:4},worker));
+ if(generation===accountGeneration&&['holdings','news','sources','discussion'].includes(S.view))render();
+}
+async function loadAccountObjects(){
+ const generation=++accountGeneration;
+ S.accountLoading=true;
+ const items=[...(S.account.items||[])],failed=[];
+ async function worker(){
+  while(items.length&&generation===accountGeneration){
+   const {code}=items.shift();
+   try{await ensureObject('fund'+code);if(D.funds.find(f=>f.code===code)?.loadFailed)failed.push(code);}
+   catch{failed.push(code);}
+  }
+ }
+ await Promise.all(Array.from({length:4},worker));
+ if(generation!==accountGeneration)return;
+ S.accountLoading=false;D.missingFunds=failed;
+ const m=model(),covered=start&&m.funds.every(f=>start.objects[f.id]);
+ if(covered)for(const c of m.companies)if(start.objects[c.id])await ensureObject(c.id);
+ if(generation!==accountGeneration)return;
+ D.alertStatus=covered||!start?'ready':'pending';
+ if(['holdings','analysis','news','sources','discussion'].includes(S.view))render();
+ if(['news','sources','discussion'].includes(S.view)||(!start&&S.view==='holdings'))loadStreams();
+ if(start&&!covered&&!failed.length){
+  const rows=await get('data/holdings-alerts.json',null);
+  if(generation!==accountGeneration)return;
+  D.alertStatus=Array.isArray(rows)?'ready':'failed';
+  if(Array.isArray(rows)){
+   const codes=new Set([...m.funds,...m.companies].map(x=>x.code));
+   const related=rows.filter(e=>(e.entities?.length?e.entities.map(x=>x.code):e.entityCodes||[e.entityCode]).some(c=>codes.has(c)));
+   D.events=[...new Map([...D.events,...related].map(e=>[e.id,e])).values()];
+  }
+  if(S.view==='holdings')render();
+ }
+}
 function allSourceRows(){const notices=D.events.filter(e=>e.kind==='公告').map(e=>({id:'document-'+e.id,title:e.title,entities:(e.entities||[]).map(t=>t.kind+t.code),publisher:e.source,kind:'disclosure',cadence:'news',publishedAt:e.date,url:e.url,contentCoverage:'link-only',summary:''}));return [...new Map([...D.reference.sources,...notices,...[...objectCards.values()].flatMap(profileSources),...[...objectResources.values()].flat()].map(x=>[x.id,x])).values()];}
 async function searchObjects(input,prefix,mode){const q=input.value;const kind=mode==='company'?'stock':mode==='fund'?'fund':null;const found=await objectStore.search(q,kind);if(!input.isConnected||input.value!==q)return;if(prefix==='source')D.sourceOptions=found;else if(prefix==='timeline')D.timelineOptions[mode]=found;else D.discussionOptions[mode]=found;const select=document.querySelector(prefix==='source'?'#source-object':`[data-${prefix}-object]`);const selected=prefix==='source'?S.sourceId:prefix==='timeline'?S.timelineId:S.discussionId;select.innerHTML='<option value=>选择对象</option>'+opts([...new Map([...(prefix==='source'?model().funds:objectList(mode)),...found].map(x=>[x.id,x])).values()].map(x=>[x.id,x.name+' · '+x.code]),selected);return found;}
 const model=()=>holdingsModel(S.account,D.funds);
@@ -69,9 +144,9 @@ function toast(t){$('#v7-toast').textContent=t;$('#v7-toast').classList.add('sho
 function dialog(title,html){$('#v7-dlg-title').textContent=title;$('#v7-dlg-body').innerHTML=html;if(!$('#v7-dialog').open)$('#v7-dialog').showModal();}
 function close(){$('#v7-dialog').close();}
 async function boot(){
- const [p,e,c,a,f,anchors,reference,industry,market,marketEvidence,feeData]=await Promise.all([get('data/v07/portfolio.json'),Promise.resolve({events:[]}),get('data/catalog.json'),get('data/analytics.json',EMPTY_ANALYTICS),get('data/v08/forum.json',{records:[],metrics:[]}),get('data/v08/evidence.json',{sources:[]}),get('data/v08/reference.json',{stocks:[]}),get('data/v09/industry.json',{records:[]}),get('data/v09/market-daily.json',{boards:[],valuations:[]}),get('data/v11/market.json',{calendar:{dates:[]},indices:{series:{}}}),get('data/v13/fee-comparison.json',{indexes:{}})]);
+ const [p,e,c,a,f,anchors,reference,industry,market,marketEvidence,feeData]=await Promise.all([get('data/v07/portfolio.json'),Promise.resolve({events:[]}),get('data/catalog.json'),get('data/analytics.json',EMPTY_ANALYTICS),get('data/v08/forum.json',{records:[],metrics:[]}),get('data/v08/evidence.json',{sources:[]}),get('data/v08/reference.json',{stocks:[]}),get('data/v09/industry.json',{records:[]}),start?Promise.resolve(null):get('data/v09/market-daily.json',{boards:[],valuations:[]}),get('data/v11/market.json',{calendar:{dates:[]},indices:{series:{}}}),start?Promise.resolve({indexes:{}}):get('data/v13/fee-comparison.json',{indexes:{}})]);
  const review=await get('data/v13/source-review.json',{excluded:[]});D.excludedEvents=review.excluded;
- D.funds=p.funds;D.builtAt=p.builtAt;D.events=e.events||[];D.reference={...c,sources:[...c.sources,...anchors.sources]};D.analytics={...a,feeGroups:feeData.indexes,feesBuiltAt:feeData.builtAt,asOf:new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),calendar:marketEvidence.calendar.dates,indices:[...(a.indices||[]),...Object.values(marketEvidence.indices.series||{}).filter(x=>!(a.indices||[]).some(i=>i.id===x.id)).map(x=>({...x,verified:false,basis:'price-index-observation'}))]};D.forum=f;const readyPosts=await get('data/v17/initial-streams.json',{records:[]});D.forum.records=mergePosts(D.forum.records,readyPosts.records);D.stocks=reference.stocks||[];D.industry=industry.records||[];D.market=market;D.reference.sources.push({id:'market-calendar',title:'沪深交易日观察日历',entities:[],cadence:'profile',publisher:'上证指数行情日期',url:marketEvidence.calendar.sourceUrl,summary:`${marketEvidence.calendar.from||''} 至 ${marketEvidence.calendar.to||''}，${marketEvidence.calendar.dates.length} 个有行情日期；来源为上证指数日K线。`,contentCoverage:'source-values'});for(const x of Object.values(marketEvidence.indices.series||{}))D.reference.sources.push({id:'market-index-'+x.id,title:x.name+'价格指数序列',entities:[],cadence:'profile',publisher:'东方财富指数行情',url:'https://quote.eastmoney.com/zs'+x.code+'.html',period:x.to,summary:`${x.from} 至 ${x.to}，${x.count} 个观测点；价格指数，不含分红再投资。`,contentCoverage:'source-values',indexObservation:x});
+ D.funds=p.funds;D.builtAt=p.builtAt;D.events=start?.events||e.events||[];D.eventUpdatedAt=start?.checked;D.reference={...c,sources:[...c.sources,...anchors.sources]};D.analytics={...a,feeGroups:feeData.indexes,feesBuiltAt:feeData.builtAt,asOf:new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),calendar:marketEvidence.calendar.dates,indices:[...(a.indices||[]),...Object.values(marketEvidence.indices.series||{}).filter(x=>!(a.indices||[]).some(i=>i.id===x.id)).map(x=>({...x,verified:false,basis:'price-index-observation'}))]};D.forum=f;const readyPosts=await get('data/v17/initial-streams.json',{records:[]});D.forum.records=mergePosts(D.forum.records,readyPosts.records);D.stocks=reference.stocks||[];D.industry=industry.records||[];D.market=market;D.reference.sources.push({id:'market-calendar',title:'沪深交易日观察日历',entities:[],cadence:'profile',publisher:'上证指数行情日期',url:marketEvidence.calendar.sourceUrl,summary:`${marketEvidence.calendar.from||''} 至 ${marketEvidence.calendar.to||''}，${marketEvidence.calendar.dates.length} 个有行情日期；来源为上证指数日K线。`,contentCoverage:'source-values'});for(const x of Object.values(marketEvidence.indices.series||{}))D.reference.sources.push({id:'market-index-'+x.id,title:x.name+'价格指数序列',entities:[],cadence:'profile',publisher:'东方财富指数行情',url:'https://quote.eastmoney.com/zs'+x.code+'.html',period:x.to,summary:`${x.from} 至 ${x.to}，${x.count} 个观测点；价格指数，不含分红再投资。`,contentCoverage:'source-values',indexObservation:x});
  try{S.account={...normalizeAmounts(S.account.items||[]),savedAt:S.account.savedAt};}catch{S.account={items:[]};toast('持仓读取失败，原数据已保留');}
  library=createLibrary({dialog,close,toast,render,showNotebook:()=>{location.hash='library';render();},isNotebook:()=>S.view==='library',showAI:value=>{S.ai=value;showAIResult();}});
  aiJobs=createAIJobs({save:(value,job)=>library.saveAI(value,job),onChange:paintAIStatus,onComplete:job=>{S.ai=job.value;notifyAIComplete(job);if(S.view==='library')render();}});
@@ -79,11 +154,16 @@ async function boot(){
  document.addEventListener('click',e=>onClick(e).catch(err=>toast(err.message)));document.addEventListener('submit',onSubmit);document.addEventListener('change',onChange);document.addEventListener('input',onInput);
  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();const q=$('#v7-q');q?.focus();q?.select();}});
  setTheme(currentTheme());
- window.addEventListener('hashchange',route);window.addEventListener('resize',()=>graph?.fit());route();refreshPublicStreams().catch(()=>{});loadAccountObjects();const checkSharedAI=async(retry=true)=>{const status=await get('api/ai/status',{sharedAvailable:false,offline:true});if(status.offline&&retry){setTimeout(()=>checkSharedAI(false),4000);return;}S.sharedAvailable=Boolean(status.sharedAvailable);if(S.view==='settings')render();};checkSharedAI();
+ window.addEventListener('hashchange',route);window.addEventListener('resize',()=>graph?.fit());route();loadAccountObjects();
+}
+async function checkSharedAI(retry=true){const status=await get('api/ai/status',{sharedAvailable:false,offline:true});if(status.offline&&retry){setTimeout(()=>checkSharedAI(false),4000);return;}S.sharedAvailable=Boolean(status.sharedAvailable);if(S.view==='settings')render();
 }
 async function refreshPublicStreams(){const [coverage,market]=await Promise.all([loadPublicData('v10/coverage.json',await get('data/v10/coverage.json',null)),loadPublicData('v09/market-daily.json',null)]);if(coverage)D.eventUpdatedAt=[D.eventUpdatedAt,coverage.news?.lastCheckedAt].filter(Boolean).sort().at(-1)||null;if(market)D.market=market;if(['news','analysis'].includes(S.view)&&!$('#v7-dialog').open&&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||''))render();}
-async function get(path,fallback){try{const r=await (path.startsWith('api/')?fetch(apiURL('/'+path)):fetchData('./'+path));if(!r.ok)throw Error(path);return await r.json();}catch(e){if(fallback!==undefined)return fallback;throw e;}}
-function route(){const aliases={records:'holdings',timeline:'news',notebook:'library'};let v=location.hash.slice(1)||'holdings';if(v==='analysis-demo')v='analysis';S.view=aliases[v]||v;if(S.view!=='guide'&&!NAV.some(n=>n[0]===S.view))S.view='holdings';S.selected.clear();render();window.scrollTo({top:0,behavior:'instant'});}
+async function get(path,fallback){if(start&&Object.hasOwn(start.files,path))return start.files[path];try{const r=await (path.startsWith('api/')?fetch(apiURL('/'+path)):fetchData('./'+path));if(!r.ok)throw Error(path);return await r.json();}catch(e){if(fallback!==undefined)return fallback;throw e;}}
+function route(){const aliases={records:'holdings',timeline:'news',notebook:'library'};let v=location.hash.slice(1)||'holdings';if(v==='analysis-demo')v='analysis';S.view=aliases[v]||v;if(S.view!=='guide'&&!NAV.some(n=>n[0]===S.view))S.view='holdings';S.selected.clear();render();
+ if(['news','sources','discussion'].includes(S.view))loadStreams();
+ if(S.view==='settings')checkSharedAI();
+ window.scrollTo({top:0,behavior:'instant'});}
 function render(){
  D.events=D.events.filter(e=>!(D.excludedEvents||[]).some(x=>x.sourceRecordId===e.sourceRecordId||x.url===e.url));
  const alerts=currentAlerts();
@@ -168,6 +248,7 @@ function donutMarkup(funds){
 function viewHoldings(alerts=currentAlerts()){
  const m=model();
  if(!m.funds.length)return `<div class="v8-start"><span class="v8-start-icon">＋</span><h2>添加基金持仓</h2>${btn('edit-holdings','搜索基金并填写金额','','v7-btn primary')}</div>`;
+ if(D.missingFunds?.length)return '<section class="v7-card"><h2>部分持仓资料未能读取</h2><p>基金 '+D.missingFunds.map(h).join('、')+' 的资料尚未读到。为避免低估持仓，暂不显示汇总图表。已保存的持仓没有改变。</p>'+btn('retry-holdings','重新读取')+btn('edit-holdings','管理持仓')+'</section>';
  const knownCompanies=m.companies.filter(c=>Number.isFinite(c.share));
  const top10=knownCompanies.slice(0,10);
  const top10Share=top10.reduce((s,c)=>s+c.share,0);
@@ -177,8 +258,8 @@ function viewHoldings(alerts=currentAlerts()){
  const topFund=sortedFunds[0];
  const s=alerts.summary,lead=alerts.items.find(x=>!x.read)||alerts.items[0];
  const dirBrief=[s.negativeCount?`利空${s.negativeCount}`:'',s.positiveCount?`利好${s.positiveCount}`:''].filter(Boolean).join(' / ');
- const alertBadge=s.unreadCount?`<span class="g-badge is-${s.unreadHighCount?'high':'medium'}">${s.unreadCount} 条未读${dirBrief?' · '+dirBrief:''}</span>`:(s.totalCount?`<span class="v25-read-tag">已全部阅读 (${s.totalCount})</span>`:`<span class="v8-muted">近 ${s.windowDays} 日平稳</span>`);
- const alertPreview=lead?`<button type="button" class="v25-alert-headline" data-act="focus-alert" data-id="${h(lead.primaryObjectId||'portfolio')}"><strong><span class="v25-dir-inline is-${h(lead.direction)}">[${h(lead.directionLabel)}]</span> ${h(lead.primaryObjectName?`${lead.primaryObjectName}：`:'')}${h(lead.aiTagged&&lead.reason?lead.reason:lead.event.title)}</strong><small>${h(lead.event.date)} · ${h(lead.label)}${lead.aiTagged?' · AI识别':''}${Number.isFinite(lead.exposurePct)?' · 占组合 '+lead.exposurePct.toFixed(2)+'%':''} · 点击查看</small></button>`:`<div class="v8-muted" style="font-size:14px">近 ${s.windowDays} 日内持仓基金与核心重仓公司暂未触发重大转折，点右上角查看筛选口径。</div>`;
+ const alertBadge=D.alertStatus==='pending'||D.alertStatus==='failed'?'':s.unreadCount?`<span class="g-badge is-${s.unreadHighCount?'high':'medium'}">${s.unreadCount} 条未读${dirBrief?' · '+dirBrief:''}</span>`:(s.totalCount?`<span class="v25-read-tag">已全部阅读 (${s.totalCount})</span>`:`<span class="v8-muted">近 ${s.windowDays} 日平稳</span>`);
+ const alertPreview=D.alertStatus==='pending'?'正在读取相关事件…':D.alertStatus==='failed'?'相关事件暂未读到，请稍后刷新。':lead?`<button type="button" class="v25-alert-headline" data-act="focus-alert" data-id="${h(lead.primaryObjectId||'portfolio')}"><strong><span class="v25-dir-inline is-${h(lead.direction)}">[${h(lead.directionLabel)}]</span> ${h(lead.primaryObjectName?`${lead.primaryObjectName}：`:'')}${h(lead.aiTagged&&lead.reason?lead.reason:lead.event.title)}</strong><small>${h(lead.event.date)} · ${h(lead.label)}${lead.aiTagged?' · AI识别':''}${Number.isFinite(lead.exposurePct)?' · 占组合 '+lead.exposurePct.toFixed(2)+'%':''} · 点击查看</small></button>`:`<div class="v8-muted" style="font-size:14px">近 ${s.windowDays} 日内持仓基金与核心重仓公司暂未触发重大转折，点右上角查看筛选口径。</div>`;
  const maxStockShare=Math.max(1,...top10.map(c=>c.share));
  const topStocksList=top10.slice(0,6).map(c=>`<button type="button" class="v25-stock-row" data-act="inspect" data-id="${h(c.id)}"><span><span class="name">${h(c.name)}</span><span class="code">${h(c.code)}</span></span><span class="bar"><i style="width:${Math.min(100,(c.share/maxStockShare)*100).toFixed(1)}%"></i></span><span class="cnt">${c.paths.length} 只基金</span><strong>${pct(c.share)}</strong></button>`).join('');
  return `<section class="v25-bento-top">
@@ -216,13 +297,30 @@ const metric=(name,value)=>`<div class="v8-metric"><span>${name}</span><strong>$
 const formula=text=>`<details class="v8-formula"><summary>公式</summary><p>${h(text)}</p></details>`;
 let analysisRequest=0;
 async function ensureAnalysisData(force=false){
- const codes=analysisModel().funds.map(f=>f.code),wanted=S.analysisFund.replace(/^fund/,''),key=[codes.join('|'),wanted,S.analysisPeer].join(':');if(!codes.length)return;
- if(force){v7Store.reset();D.v7Key=null;}if(D.v7Key===key)return;const request=++analysisRequest;D.v7Key=key;D.v7=null;D.v7Error=null;
- try{let data=await v7Store.load([...new Set([...codes,...(S.analysisPeer?[S.analysisPeer]:[])])]);if(request!==analysisRequest)return;
-  const current=codes.includes(wanted)?wanted:codes[0],first=data.research?.funds?.[current]?.peers?.[0]?.code;
-  if(!S.analysisPeer&&first){data=await v7Store.load([...new Set([...codes,first])]);if(request!==analysisRequest)return;S.analysisPeer=first;D.v7Key=[codes.join('|'),wanted,first].join(':');}
-  D.v7=data;if(S.view==='analysis')render();
- }catch(e){if(request===analysisRequest){D.v7Error=e.message;if(S.view==='analysis')render();}}
+ const codes=analysisModel().funds.map(f=>f.code),wanted=S.analysisFund.replace(/^fund/,''),compare=['peers','fees'].includes(S.analysisModule),key=[codes.join('|'),wanted,S.analysisPeer,compare].join(':');if(!codes.length)return;
+ if(force){if(!D.v7Retryable)v7Store.reset();D.v7Key=null;}if(D.v7Key===key)return;const request=++analysisRequest;D.v7Key=key;D.v7=null;D.v7Error=null;
+ D.v7Retryable=false;
+ if(force&&S.view==='analysis')render();
+ try{
+  const data=await v7Store.load([...new Set(codes)]);
+  if(request!==analysisRequest)return;
+  D.v7=data;
+  if(S.view==='analysis')render();
+  const current=codes.includes(wanted)?wanted:codes[0];
+  const peer=S.analysisPeer||data.research?.funds?.[current]?.peers?.[0]?.code;
+  if(!compare||!peer||codes.includes(peer))return;
+  // A slow comparison fund must not block or replace the portfolio.
+  const extended=await v7Store.load([...new Set([...codes,peer])]);
+  if(request!==analysisRequest)return;
+  D.v7=extended;
+  if(S.view==='analysis')render();
+ }catch(e){
+  if(request!==analysisRequest)return;
+  if(D.v7){if(S.view==='analysis')toast('对照基金暂未加载，持仓分析仍可查看。');return;}
+  D.v7Retryable=e.name==='AbortError'||e instanceof TypeError;
+  D.v7Error=e.name==='AbortError'?'净值或持仓资料读取超时，请重新读取。':e instanceof TypeError?'网络连接中断，请重新读取。':e.message;
+  if(S.view==='analysis')render();
+ }
 }
 let comparisonLoading=false,comparisonSearchTimer;
 async function ensureComparisonData(){if(D.comparisons||comparisonLoading||D.comparisonError)return;comparisonLoading=true;try{D.comparisons=await comparisonStore.load();}catch(e){D.comparisonError=e.message;}finally{comparisonLoading=false;if(S.view==='analysis'&&S.analysisModule==='peers')render();}}
@@ -325,7 +423,8 @@ async function onClick(e){if(e.target.closest('#v7-nav a[href="#holdings"],#v25-
  if(act==='add-fund'){const row=(L1||[]).find(x=>x[0]===id);if(!row)return;$('#v7-q').value='';$('#v7-results').innerHTML='';if($('#holding-form')){syncEditor();if(!editingRows.some(r=>r.code===id))editingRows.push({code:id,name:row[1],type:row[2],amount:''});return showHoldingEditor();}addingFund=row;return dialog(row[1],`<form id="quick-add-form"><label class="v7-field"><span>当前持有金额（元）</span><input name="amount" type="number" min="0.01" step="0.01" value="${h(S.account.items.find(x=>x.code===id)?.amount??'')}" required autofocus></label><button class="v7-btn primary">保存持仓</button></form>`);}
  if(act==='target-reference'){const card=await ensureObject('fund'+id),target=D.funds.find(f=>f.code===id);return dialog('目标ETF参考',`<p class="v8-muted">${h(card.name)} · ${h(target?.disclosure?.asOf||'')} · 占目标ETF净资产；未计入联接基金的股票占比。</p><div class="v8-related-list">${(target?.holdings||[]).slice(0,10).map(r=>`<div><span>${h(r.name)}</span><strong>${pct(r.weight)}</strong></div>`).join('')}</div>${btn('go-source','查看目标ETF资料','fund'+id)}`);}if(act==='object-profile'){const card=await ensureObject(id);return dialog(card.name,profileMarkup(card)+(card.kind==='fund'?navPreview(D.funds.find(f=>f.id===id)):''));}if(act==='inspect')return showDetail(id);if(act==='all-related')return paintInspector(!$('#v8-inspector').dataset.all);
  if(act==='graph-home'){S.focus='portfolio';showDetail('portfolio');graph.update(model(),S.focus,{alerts:currentAlerts().byObject,selected:'portfolio'});$('#graph-focus-label').textContent='';return;}if(act==='graph-minus')return graph?.zoom(1/1.15);if(act==='graph-plus')return graph?.zoom(1.15);if(act==='graph-fit')return graph?.fit();
- if(act==='v7-reload')return ensureAnalysisData(true);
+ if(act==='retry-holdings'){const task=loadAccountObjects();render();return task;}
+ if(act==='v7-reload'){if(start&&D.v7&&!D.v7Error&&location.protocol!=='file:'){location.reload();return;}return ensureAnalysisData(true);}
  if(act==='v7-ai'||act==='analysis-ai'){if(!D.v7)return toast('请先读取分析数据');return runAI(act==='analysis-ai'?'analysis_overview':id,fitMaterials(currentAnalysisMaterials()));}
  if(act==='ai-result')return showAIResult();
  if(act==='ai-evidence'){if(el.closest('[data-ai-recent]'))S.ai=currentRecentAI()?.value||S.ai;const material=S.ai?.materials.find(x=>x.id===id);if(material)return dialog('分析依据',`<pre class="v14-evidence">${h(material.text)}</pre>${btn('ai-result','返回解读')}`);return;}
@@ -367,7 +466,7 @@ async function onSubmit(e){if(e.target.matches('[data-ai-note-form]')){e.prevent
  if(id==='verify-form')return runAI('verify',evidenceMaterials(S.discussionId,data.claim),String(data.claim).replace(/@\S+/g,'').trim());
  if(id==='qa-form'){await loadObjectStreams(S.sourceId);return runAI('qa',evidenceMaterials(S.sourceId,data.question),data.question);}
  }catch(err){toast(err.message);}}
-async function onChange(e){const el=e.target;if(el.id==='overlap-fund-a'||el.id==='overlap-fund-b'){S[el.id==='overlap-fund-a'?'overlapA':'overlapB']=el.value;S.overlapMode='pair';return render();}if(['v24-peer-horizon','v24-peer-family','v24-peer-sort'].includes(el.id)){S[{'v24-peer-horizon':'peerHorizon','v24-peer-family':'peerFamily','v24-peer-sort':'peerSort'}[el.id]]=el.value;S.peerPage=0;return render();}if(el.id==='v16-peer-select'){S.analysisPeer=el.value;return ensureAnalysisData();}if(el.id==='v7-analysis-fund'){S.analysisFund=el.value;S.analysisPeer='';S.peerPage=0;S.peerSearch='';return render();}if(el.dataset.sourcePick){el.checked?S.selected.add(el.dataset.sourcePick):S.selected.delete(el.dataset.sourcePick);return;}if(el.id==='forum-date'){S.forumDay=el.value;S.forumDateTouched=true;S.forumSelected.clear();return render();}if(el.dataset.forumPick){el.checked?S.forumSelected.add(el.dataset.forumPick):S.forumSelected.delete(el.dataset.forumPick);return;}if(el.dataset.reportFund){const f=D.funds.find(f=>f.code===el.dataset.reportFund);Object.assign(f,await objectStore.relations(f.code,{asOf:el.value}));S.focus=f.id;S.detail=f.id;return render();}if(el.name==='mode'&&el.closest('#settings-form')){el.form.querySelector('details').open=el.value==='custom';return;}if(el.dataset.eventPick){el.checked?S.selected.add(el.dataset.eventPick):S.selected.delete(el.dataset.eventPick);const b=document.querySelector('[data-act="ai-summary"]');if(b)b.disabled=!S.selected.size;return;}
+async function onChange(e){const el=e.target;if(el.id==='overlap-fund-a'||el.id==='overlap-fund-b'){S[el.id==='overlap-fund-a'?'overlapA':'overlapB']=el.value;S.overlapMode='pair';return render();}if(['v24-peer-horizon','v24-peer-family','v24-peer-sort'].includes(el.id)){S[{'v24-peer-horizon':'peerHorizon','v24-peer-family':'peerFamily','v24-peer-sort':'peerSort'}[el.id]]=el.value;S.peerPage=0;return render();}if(el.id==='v16-peer-select'){S.analysisPeer=el.value;return ensureAnalysisData();}if(el.id==='v7-analysis-fund'){S.analysisFund=el.value;S.analysisPeer='';S.peerPage=0;S.peerSearch='';return render();}if(el.dataset.sourcePick){el.checked?S.selected.add(el.dataset.sourcePick):S.selected.delete(el.dataset.sourcePick);return;}if(el.id==='forum-date'){S.forumDay=el.value;S.forumDateTouched=true;S.forumSelected.clear();return render();}if(el.dataset.forumPick){el.checked?S.forumSelected.add(el.dataset.forumPick):S.forumSelected.delete(el.dataset.forumPick);return;}if(el.dataset.reportFund){const f=D.funds.find(f=>f.code===el.dataset.reportFund);Object.assign(f,f.periods?validateRelations({fundCode:f.code,periods:f.periods},f.code,{asOf:el.value}):await objectStore.relations(f.code,{asOf:el.value}));S.focus=f.id;S.detail=f.id;return render();}if(el.name==='mode'&&el.closest('#settings-form')){el.form.querySelector('details').open=el.value==='custom';return;}if(el.dataset.eventPick){el.checked?S.selected.add(el.dataset.eventPick):S.selected.delete(el.dataset.eventPick);const b=document.querySelector('[data-act="ai-summary"]');if(b)b.disabled=!S.selected.size;return;}
  if(el.matches('[data-timeline-object]'))return selectTimeline(el.value);if(el.matches('[data-discussion-object]')){const id=el.value;S.discussionId=id;S.forumSelected.clear();S.activityLoading=id;render();if(id)await loadObjectStreams(id);if(S.discussionId===id){S.activityLoading='';if(S.view==='discussion')render();}return;}
  if(el.id==='source-object')return selectSource(el.value);
  if(el.id==='account-file'&&el.files[0])try{const data=JSON.parse(await el.files[0].text());if(data.format!=='zhijian-holdings')throw Error('持仓文件格式无效');saveAccount(data.items);}catch(err){toast(err.message);}}
