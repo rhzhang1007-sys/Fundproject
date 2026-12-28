@@ -1,1 +1,1 @@
-{"asOf":"2026-12-27","seconds":20.328,"checks":[{"kind":"calendar","status":"partial","reason":"Public source unavailable: HTTP 000"},{"kind":"hs300","status":"partial","reason":"Public source unavailable: HTTP 000"},{"kind":"csi930997","status":"partial","reason":"Public source unavailable: HTTP 000"}],"status":"partial"}
+{"asOf":"2026-12-28","seconds":2.758,"checks":[{"kind":"calendar","status":"updated","to":"2026-12-28"},{"kind":"hs300","status":"updated","to":"2026-12-28"},{"kind":"csi930997","status":"updated","to":"2026-12-28"}],"status":"success"}
