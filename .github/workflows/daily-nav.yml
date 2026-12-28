@@ -38,15 +38,26 @@ jobs:
         run: node prototype/daily-runtime.mjs check nav >> "$GITHUB_OUTPUT"
       - name: Validate formulas and daily NAV adapter
         run: python -m unittest discover -s prototype/tests -p 'test_daily_factors.py'
-      - name: Collect source NAV, update frontend, compute eligible factors
+      - name: Validate and apply the one-time December NAV gap repair
+        id: repair
+        run: |
+          python -m unittest discover -s prototype/tests -p 'test_nav_repair.py'
+          python prototype/scripts/repair_nav_gap.py >> "$GITHUB_OUTPUT"
+      - name: Collect source NAV and update observations
+        id: collection
         if: steps.daily.outputs.run == 'true'
         run: |
           python prototype/scripts/collect_nav_snapshot.py --size 50000 --max-pages 60 --sleep 1
           python prototype/scripts/sync_nav_observations.py
           python prototype/scripts/update_market_observations.py
+      - name: Recalculate factors and analysis for new or repaired observations
+        if: steps.daily.outputs.run == 'true' || steps.repair.outputs.changed == 'true'
+        run: |
           python prototype/scripts/compute_daily_factors.py
           node prototype/build-analysis-view.mjs
-          node prototype/daily-runtime.mjs mark nav
+      - name: Mark only a fresh daily collection
+        if: steps.daily.outputs.run == 'true'
+        run: node prototype/daily-runtime.mjs mark nav
       - name: Keep research catalogue on the same analytical version
         id: research
         run: |
@@ -74,7 +85,7 @@ jobs:
       - name: Validate matching research data before committing
         run: node --test prototype/tests/v16-research.test.mjs
       - name: Commit validated daily observations and factors
-        if: success() && (steps.daily.outputs.run == 'true' || steps.research.outputs.rebuilt == 'true')
+        if: success() && (steps.daily.outputs.run == 'true' || steps.research.outputs.rebuilt == 'true' || steps.repair.outputs.changed == 'true')
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -84,6 +95,13 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git commit -m 'Update daily NAV observations and eligible factors'
           python prototype/scripts/git_publish_retry.py
+      - name: Preserve public source snapshot if validation or publishing fails
+        if: failure() && steps.daily.outputs.run == 'true' && steps.collection.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unpublished-public-nav-${{ github.run_id }}-${{ github.run_attempt }}
+          path: prototype/dist/data/v12/nav/latest.json
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
